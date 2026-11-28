@@ -383,7 +383,7 @@ contains
     sw_r = 0.0_dp
     if (use_atmosphere) sw_r = atm_switch(z_c(1-ng:nb(1)+ng))
     sn_t = sin(Metric_DB(2, ib)%X_I(1-ng:nb(2)+ng))
-    join_wall_lo = freeze_cz_mode == 'ghost' .and. freeze_side == 'cz' .and. Key_IB(KI+1, ib)*nb(1) == k_join
+    join_wall_lo = freeze_cz_mode == 'ghost' .and. freeze_side == 'cz' .and. Key_IB(KI+1, ib)*nb(1) == k_frz()
     join_wall_hi = freeze_cz_mode == 'ghost' .and. freeze_side == 'atmosphere' .and. Key_IB(KI+1, ib)*nb(1) + nb(1) == k_join
   end subroutine cz_bind
 
@@ -405,11 +405,16 @@ contains
     integer :: lo
     lo = Key_IB(KI+1, ib)*nb(1)
     select case (freeze_side)
-    case ('cz');         block_frozen = lo + nb(1) <= k_join
+    case ('cz');         block_frozen = lo + nb(1) <= k_frz()
     case ('atmosphere'); block_frozen = lo >= k_join
     case default;        block_frozen = .false.
     end select
   end function block_frozen
+
+  ! the top cell of the frozen CZ (freeze_side = 'cz'): freeze_cell, or the join
+  integer function k_frz()
+    k_frz = merge(freeze_cell, k_join, freeze_cell > 0)
+  end function k_frz
 
   ! ghost mode: the frozen side's blocks are not computed
   logical function skip_frozen(ib)
@@ -429,7 +434,7 @@ contains
     do jb = 1, nBlock
       ib = iBlockList_I(jb)
       o = Key_IB(KI+1, ib)*m
-      if (freeze_side == 'cz' .and. o == k_join) then
+      if (freeze_side == 'cz' .and. o == k_frz()) then
         do g = 1, 2
           d = 1 - g;  s = g                           ! ghost 0 <- cell 1, ghost -1 <- cell 2
           State_GVB(d, :, :, vr_:vp_, ib) = -State_GVB(s, :, :, vr_:vp_, ib)
@@ -2432,10 +2437,11 @@ contains
     ! with radial blocks the ghosts between blocks need a fill
     if (m < n_r) then
       call tic(T_G_TR)
-      if (si_cols .and. use_diffusion .and. .not. first) then
+      if (si_cols .and. use_diffusion .and. .not. first .and. si_kb0 == 0 .and. (si_kb1 + 1)*nb(1) == n_r) then
         ! the columns are whole on their rank (si_radial): the radial ghosts
         ! alone, copied between the column's blocks (what the fill's radial
-        ! portals copy; the diffusion's fill later refreshes every ghost)
+        ! portals copy; the diffusion's fill later refreshes every ghost);
+        ! a partial range (freeze_cell) takes the fill
         call radial_ghosts_local()
       else if (present(time)) then
         call arbor_fill_ghosts(State_GVB, n_ghost=2, faces_only=.true., time=time)

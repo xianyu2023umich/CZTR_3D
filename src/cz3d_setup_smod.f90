@@ -70,6 +70,8 @@ contains
     grey_i0 = grey_i0_g
     rsst_h2015 = rsst_form == 'hotta2015'
     if (use_atmosphere) call atm_setup()
+    if (freeze_cell > 0 .and. (mod(freeze_cell, nb(1)) /= 0 .or. freeze_cell >= n_r)) &
+        call arbor_abort('cz3d: freeze_cell must end a radial block below the top')
     if (allocated(frz_B)) deallocate(frz_B, frz_have)
     if (freeze_side /= 'none') then
       allocate(frz_B(nb(1), nb(2), nb(3), cz_n_var(), nBlockMax), frz_have(nBlockMax))
@@ -1640,6 +1642,10 @@ contains
     si_kb0 = (g0 - 1)/nb(1)
     si_kb1 = (g1 - 1)/nb(1)
     si_i0 = si_kb0*nb(1) + 1
+    if (freeze_side == 'cz' .and. freeze_cell > 0 .and. si_kb0*nb(1) < freeze_cell) &
+        call arbor_abort('cz3d: with freeze_cell the implicit range (si_z_km(1)) must start above the frozen cells')
+    if (freeze_side == 'cz' .and. freeze_cell > 0 .and. turb_c_nu > 0.0_dp .and. si_kb0*nb(1) /= freeze_cell) &
+        call arbor_abort('cz3d: turb_c_nu with freeze_cell: the implicit range must start at the first evolving block')
     si_i1 = (si_kb1 + 1)*nb(1)
     nk = si_kb1 - si_kb0 + 1
     if (allocated(si_cb)) deallocate(si_cb)

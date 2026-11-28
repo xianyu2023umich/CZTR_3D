@@ -1,0 +1,58 @@
+! Radial cascade at 0.47 deg, L4 layer relaxed HYDRODYNAMICALLY over a frozen
+! L3 (2026-11-28; the user's plan): casc047_l3's export (t = 2 yr + 25 d)
+! into the 196-cell grid; cells 1-168 (everything up to L3's top, -1.5 Mm)
+! FROZEN (not computed, restored every step: freeze_cell = 168), only the new
+! radial block 169-196 evolves, and only its hydro (use_B = .false.: no
+! Lorentz force, no induction; the export's field is dropped on import and
+! comes back from casc047_l3's export at the release).
+! - Why: every atmosphere start so far died at a photospheric field
+!   concentration (l4atm2: the conductor-held tube; l4atm4: next to the
+!   177 G vertical tube, which the conductor top could not stop: a cell-
+!   centred B_r = 0 only at the face; l4atm5 with the PFSS at once). Plan:
+!   (1) this run, (2) the atmosphere on top, still hydro-only over the frozen
+!   L3 (casc047_l4hdatm, from this export), (3) the release: everything
+!   evolves, the field from casc047_l3's export below -1.5 Mm (beta ~1e4
+!   there) and zero above, digested by the L4 layer as it rises.
+! - The frozen face (freeze_cz_mode = 'ghost'): a face wall for the layer's
+!   mass flux (v odd), rho1 and s1 from the frozen cells; the energy enters by
+!   the MLT flux there (L3's top is MLT-carried under its wall anyway). The
+!   implicit range (si_z_km) starts at cell 169; nu_t's radial solve is
+!   stress-free at the frozen face. turb_c_eta = 0 and no pumping (no field);
+!   turb_c_nu = 1 and turb_top_km = 500 as l4top (the closure to the top).
+! - Top as casc047_l4: face wall, eddington top energy (grey in the top
+!   1000 km), diff_top_km 500, mlt_wall_hp 1.
+! - 1.875 deg stand-in (scratchpad fz1, 30 steps from the L3 stand-in
+!   export, 2026-11-28): cells 140 and 168 bit-identical to the export after
+!   30 steps, the layer convecting (|v_r| up to 8 m/s at the start), dt 2.1
+!   s (the radial sound wave over the 31 km top cell, explicit at the range's
+!   end). Option off: l4tt and l4satt checksums unchanged.
+! - 0.5 day (L4 was steady from ~day 0.5 with the field; the layer is 1.5 Mm
+!   deep, turnover ~10-30 min), export at the end. Check: L_top, the layer's
+!   v_r, v_h, rho1/rho0, s1 profiles (cells 169-196), dt.
+! - Cost: one radial block of seven computed; expect well under 1 h on 6 spr
+!   nodes. Needs the freeze_cell code (git pull && make).
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 03:00:00 tools/job.stampede3 runs/casc047_l4hd.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3'
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 196
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hd'
+  wall_top = 'face'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0, diff_top_km = 500.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0, mlt_wall_hp = 1.0
+  turb_c_eta = 0.0, turb_c_nu = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  ds1_random = 1.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .false.
+  use_B = .false., freeze_side = 'cz', freeze_cell = 168
+  si_radial = .true., si_z_km = -1400.0, 1.0e30
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  t_end = 6.52664e7, n_step_max = 100000000, dt_max = 1.0e4
+  n_log = 100, dt_prof = 0.0, prof_every = 300, plot_dt = 0.0, restart_dt = 21600.0
+  dump_shells = 168, 169, 175, 182, 186, 190, 193, 196
+  wall_time_margin = 600.0
+  export_state = .true.
+/
