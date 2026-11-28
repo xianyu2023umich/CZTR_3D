@@ -2405,7 +2405,7 @@ contains
     real(dp) :: rho(-1:nb(1)+2), T(-1:nb(1)+2), P(-1:nb(1)+2), cp(-1:nb(1)+2), cv(-1:nb(1)+2), Q(-1:nb(1)+2)
     real(dp) :: s1(-1:nb(1)+2), ss(-1:nb(1)+2), q6(-1:nb(1)+2, 6), lnrho(-1:nb(1)+2), Qrad(1:nb(1)), w
     real(dp) :: qc(0:nb(1)), tsx(0:nb(1)+1), tf, tq, tv, dgt(0:nb(1)), b2a, b2b, wh
-    integer :: jb, ib, i, j, k, m
+    integer :: jb, ib, i, j, k, m, iref_top
     logical :: gt
     if (.not. (use_radiation .or. use_convection)) return
     m = nb(1)
@@ -2462,6 +2462,18 @@ contains
       if (m == n_r) then
         call wall_bc(State_GVB, 1, nv, ib, 1, 1, 2)
         call wall_bc(State_GVB, 1, nv, ib, 1, 2, 2)
+      end if
+      ! turb_top_km: the block's reference cell (the highest one at least
+      ! turb_top_km below the CZ top), -1 if no cell of the block is shallower
+      iref_top = -1
+      if (turb_on .and. turb_top_km > 0.0_dp) then
+        if (r_top_cz - r_c(m) < 1.0e5_dp*turb_top_km) then
+          iref_top = 0
+          do i = 1, m
+            if (r_top_cz - r_c(i) >= 1.0e5_dp*turb_top_km) iref_top = i
+          end do
+          if (iref_top == 0) call arbor_abort('cz3d: turb_top_km reaches below the top radial block (smaller turb_top_km or larger nb_r)')
+        end if
       end if
       ! the step factors of the column part and of its neighbours in the
       ! blocks below and above (the faces between radial blocks take the
@@ -2530,6 +2542,15 @@ contains
               TurbV_B(i, j, k, 1, ib) = tf*tv
               TurbV_B(i, j, k, 2, ib) = tv
             end do
+            ! turb_top_km: the closure's velocity carried from depth
+            ! turb_top_km to the CZ top (the stable top layer, where the MLT's
+            ! v is 0: granular overshoot); the column's own value there
+            if (iref_top >= 0) then
+              do i = iref_top + 1, m
+                turb_acc(r_off + i, 1) = turb_acc(r_off + i, 1) + wh*(TurbV_B(iref_top, j, k, 1, ib) - TurbV_B(i, j, k, 1, ib))
+                TurbV_B(i, j, k, 1:2, ib) = TurbV_B(iref_top, j, k, 1:2, ib)
+              end do
+            end if
           end if
           if (qconv_face) then
             FaceState_FVDB(0:m, j, k, 1, 1, ib) = qc

@@ -1,0 +1,43 @@
+! casc047_l4 continued with the closure carried to the surface (2026-11-28):
+! turb_top_km = 500 (each column's f v_MLT at -0.5 Mm used up to the CZ top),
+! 0.25 day from casc047_l4's newest complete restart, export at the end for
+! the atmosphere (runs/casc047_l4atm4.nml).
+! - Why: in casc047_l4 the MLT's v is 0 in the stable top ~330 km (L_rad
+!   takes over at cell 186), so eta_t, nu_t and the pumping ended there; the
+!   pumping swept flux up to -0.33 Mm and the conductor held it: B/B_eq 0.36
+!   in the top cell and an evacuated ~340 G tube (beta ~0.3) that killed
+!   casc047_l4atm2. Granular overshoot pumps in the Sun's photosphere too.
+!   With the extension: gamma_r ~0.9-1.3 km/s (k = 2) in the top 330 km
+!   (1.875 deg stand-in), the layer should clear in minutes.
+! - Otherwise as casc047_l4 (conductor top, k = 2, eddington top, no cap).
+! - Success: max |B| and min rho1/rho0 at cells 186-196 near 0 (log: max v_A
+!   down from 13 km/s, min rho1/rho0 up from -0.7; shell dumps at the end),
+!   top B/B_eq down to the level below; dt, L as casc047_l4.
+! RESTART_FILE as casc047_l4exp.nml (the same restart, step 715832):
+!   r=$(bash -c 'source tools/watchdog.sh; cz_newest_restart $SCRATCH/CZTR_3D_out/casc047_l4') && echo $r
+!   sed "s#RESTART_FILE#$r#" runs/casc047_l4top.nml > runs/casc047_l4top_local.nml
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 03:00:00 tools/job.stampede3 runs/casc047_l4top_local.nml
+&cz3d
+  restart_from = 'RESTART_FILE'
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 196
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4top'
+  wall_top = 'face'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0, diff_top_km = 500.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0, mlt_wall_hp = 1.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 2.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  ds1_random = 1.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .false.
+  use_B = .true., b_seed = 'none', b_bc_bottom = 'conductor', b_bc_top = 'conductor'
+  si_radial = .true., b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  t_end = 6.53400e7, n_step_max = 100000000, dt_max = 1.0e4
+  n_log = 100, dt_prof = 0.0, prof_every = 300, plot_dt = 0.0, restart_dt = 10800.0
+  dump_shells = 140, 168, 182, 186, 190, 193, 195, 196
+  wall_time_margin = 600.0
+  export_state = .true.
+/
