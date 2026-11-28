@@ -1,0 +1,60 @@
+! Atmosphere on the relaxed L4 with the PFSS of the photosphere's own B_r
+! (2026-11-28): casc047_l4atm4 with b_seed = 'pfss', 1 h, restarts every 10
+! min.
+! - casc047_l4atm4 (field-free atmosphere) died at t = 1112 s: one column
+!   (lat -35.86, lon 1.64) went NaN top to bottom within 8 steps (min
+!   rho1/rho0 -> -1, max v_A 3e21). That column is 2 cells from l4top's
+!   177 G tube (-35.86, 2.58), in a grid-scale mixed-polarity cluster (B_r
+!   +92, -44, +54, -177, +88 G in neighbouring cells of the top shells).
+!   Before that, a cool (4400 K) jet at Mach 7-9 rose to 2.9 Mm over the
+!   other strong concentration (-44.77, 117.89; ~190 G at cell 182), the
+!   TR_max went 2 -> 9.9 Mm, and max v_A rose 0.3 -> 200 km/s: the
+!   photospheric flux rushing into a field-free atmosphere (a B_r jump at
+!   the join that only GLM handles). l4atm2 died the same way over the
+!   conductor-held tube; hd047_cpl (no field) ran 10000 steps.
+! - b_seed = 'pfss': the field above the join (cell 196) is the potential
+!   field of cell 196's B_r (l to pi/dtheta = 384, source surface 2.5 R,
+!   radial above). Current-free, so no Lorentz force on the atmosphere at
+!   the start; mixed polarity on the 6 Mm grid scale closes in low loops
+!   and decays within ~1-2 Mm, so the atmosphere is still nearly field-free
+!   higher up (the fast-decaying extrapolation, done consistently). Single-
+!   cell concentrations no l can fit stay as a B_r jump at the join (the
+!   'pfss: ... pass' residual on stdout), much smaller than l4atm4's.
+!   Not DPF: no imposed field, only the CZ's own (rms ~2 G, max 177 G).
+! - Stand-in (1.875 deg, 10 steps from l4sexp): the pfss path works with an
+!   import + atm_match_base (0.6 s); its field is ~0, so code path only.
+! - Watch: the 'pfss' residual lines and timing; log.txt (dt, Mach, min
+!   rho1/rho0, max v_A); footpoints.txt; the two columns above. A crash
+!   now leaves a restart <= 10 min before it (6-8 GB each).
+!   sbatch -p spr -N 12 --ntasks-per-node 96 -t 02:00:00 tools/job.stampede3 runs/casc047_l4atm5.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4top'
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4atm5'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., freeze_side = 'none', atm_match_base = .true.
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  use_B = .true., b_seed = 'pfss', b_seed_rss_rsun = 2.5, b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., wave_cfl_cs_only = .true.
+  b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.53436e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 0.0, restart_dt = 600.0
+  dump_shells = 168, 190, 196, 197, 210, 225, 252, 350
+  wall_time_margin = 900.0
+  export_state = .true.
+/
