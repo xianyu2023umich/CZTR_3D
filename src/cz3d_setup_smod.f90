@@ -1317,10 +1317,37 @@ contains
   ! lowered at fixed s instead, the whole layer is buoyant and starts to rise)
   subroutine import_mirror_field(iBlock)
     integer, intent(in) :: iBlock
+    real(dp) :: bm(nb(1), nb(2), nb(3), 3), b2, rho, out(n_field)
+    integer :: i, j, k
+    call mirror_b_block(iBlock, bm)
+    do i = 1, nb(1)
+      do k = 1, nb(3)
+        do j = 1, nb(2)
+          State_GVB(i, j, k, br_:bp_, iBlock) = bm(i, j, k, :)
+          State_GVB(i, j, k, psi_, iBlock) = 0.0_dp
+          ! the gas: p_gas = p - B^2/8 pi at fixed rho (cooler)
+          b2 = sum(State_GVB(i, j, k, br_:bp_, iBlock)**2)
+          rho = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, iBlock)
+          call eos_eval(tab, rho, s0(i) + State_GVB(i, j, k, s1_, iBlock), out)
+          State_GVB(i, j, k, s1_, iBlock) = State_GVB(i, j, k, s1_, iBlock) &
+              - min(b2/(8.0_dp*pi), 0.5_dp*exp(out(F_LNP)))/(rho*exp(out(F_LNT))*out(F_GAMMA3M1))
+        end do
+      end do
+    end do
+  end subroutine import_mirror_field
+
+  ! The mirrored field of import_mirror_b for the cells of block iBlock (above
+  ! the export's top imp_top), bm(:,:,:,1:3) = B_r, B_theta, B_phi: at height
+  ! h above the export's top face the exported field of the same column at
+  ! depth h (see import_mirror_field), B_r negated, times sqrt(p0(r)/p0(r_s))
+  subroutine mirror_b_block(iBlock, bm)
+    integer, intent(in) :: iBlock
+    real(dp), intent(out) :: bm(nb(1), nb(2), nb(3), 3)
     real(dp), allocatable :: col(:,:,:,:), buf(:,:,:,:), r_c_g(:), r_f_g(:), p0_g(:)
-    real(dp) :: rtop, rs, a, w, ls0, b2, rho, out(n_field)
+    real(dp) :: rtop, rs, a, w, ls0
     integer :: m, u, i, j, k, ig, ks, nm
     character(len=300) :: name
+    call import_open()
     allocate(col(imp_top, nb(2), nb(3), br_:bp_), buf(imp_nb(1), imp_nb(2), imp_nb(3), imp_nv))
     col = 0.0_dp
     nm = 0
@@ -1365,23 +1392,16 @@ contains
       do k = 1, nb(3)
         do j = 1, nb(2)
           if (ks == imp_top) then
-            State_GVB(i, j, k, bt_:bp_, iBlock) = w*col(imp_top, j, k, bt_:bp_)
-            State_GVB(i, j, k, br_, iBlock) = -w*col(imp_top, j, k, br_)*(rtop - rs)/(rtop - r_c_g(imp_top))
+            bm(i, j, k, 2:3) = w*col(imp_top, j, k, bt_:bp_)
+            bm(i, j, k, 1) = -w*col(imp_top, j, k, br_)*(rtop - rs)/(rtop - r_c_g(imp_top))
           else
-            State_GVB(i, j, k, bt_:bp_, iBlock) = w*((1.0_dp - a)*col(ks, j, k, bt_:bp_) + a*col(ks+1, j, k, bt_:bp_))
-            State_GVB(i, j, k, br_, iBlock) = -w*((1.0_dp - a)*col(ks, j, k, br_) + a*col(ks+1, j, k, br_))
+            bm(i, j, k, 2:3) = w*((1.0_dp - a)*col(ks, j, k, bt_:bp_) + a*col(ks+1, j, k, bt_:bp_))
+            bm(i, j, k, 1) = -w*((1.0_dp - a)*col(ks, j, k, br_) + a*col(ks+1, j, k, br_))
           end if
-          State_GVB(i, j, k, psi_, iBlock) = 0.0_dp
-          ! the gas: p_gas = p - B^2/8 pi at fixed rho (cooler)
-          b2 = sum(State_GVB(i, j, k, br_:bp_, iBlock)**2)
-          rho = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, iBlock)
-          call eos_eval(tab, rho, s0(i) + State_GVB(i, j, k, s1_, iBlock), out)
-          State_GVB(i, j, k, s1_, iBlock) = State_GVB(i, j, k, s1_, iBlock) &
-              - min(b2/(8.0_dp*pi), 0.5_dp*exp(out(F_LNP)))/(rho*exp(out(F_LNT))*out(F_GAMMA3M1))
         end do
       end do
     end do
-  end subroutine import_mirror_field
+  end subroutine mirror_b_block
 
   ! import_cz_on_restart: the CZ blocks (below the join) from the export
   module subroutine cz_import_cz()
@@ -1407,9 +1427,14 @@ contains
   ! f_eff(z) at init_file's T (s from the EOS), v unchanged
   module subroutine cz_match_base()
     real(dp), allocatable :: fm(:,:,:)
-    real(dp) :: out(n_field), lnp_ref, rho, rp, Tp, sp, rn, sn, zk, w, fe, fmin, fmax, qmin
+    real(dp), allocatable :: bm(:,:,:,:)
+    real(dp) :: out(n_field), lnp_ref, rho, rp, Tp, sp, rn, sn, zk, w, fe, fmin, fmax, qmin, pm, pp, wb, pb, bmax, gmin
     integer :: nth, nph, jb, ib, i, j, k, jg, kg, ig, n
+    logical :: mirror, have_bm
     character(len=200) :: msg
+    mirror = import_mirror_b .and. use_B .and. len_trim(import_dir) > 0 .and. len_trim(restart_from) == 0
+    bmax = 0.0_dp;  gmin = 1.0_dp
+    allocate(bm(nb(1), nb(2), nb(3), 3))
     nth = n_theta*2**refine_h
     nph = n_phi*2**refine_h
     allocate(fm(2, nth, nph))
@@ -1428,7 +1453,10 @@ contains
         do j = 1, nb(2)
           rho = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib)
           call eos_eval(tab, rho, s0(i) + State_GVB(i, j, k, s1_, ib), out)
-          fm(Key_IB(KP, ib), Key_IB(KI+2, ib)*nb(2) + j, Key_IB(KI+3, ib)*nb(3) + k) = exp(out(F_LNP) - lnp_ref)
+          pm = exp(out(F_LNP) - lnp_ref)
+          ! with the mirrored field above: the total pressure p + B^2/8 pi
+          if (mirror) pm = pm + sum(State_GVB(i, j, k, br_:bp_, ib)**2)/(8.0_dp*pi)/exp(lnp_ref)
+          fm(Key_IB(KP, ib), Key_IB(KI+2, ib)*nb(2) + j, Key_IB(KI+3, ib)*nb(3) + k) = pm
         end do
       end do
     end do
@@ -1439,6 +1467,15 @@ contains
     qmin = huge(1.0_dp);  n = 0
     do jb = 1, nBlock
       ib = iBlockList_I(jb)
+      ! the mirrored field of this block (if any of its cells lies in the range)
+      have_bm = .false.
+      if (mirror) then
+        call cz_unbind()                       ! (the global r_f, not the last block's view)
+        if (Key_IB(KI+1, ib)*nb(1) >= k_join .and. r_f(Key_IB(KI+1, ib)*nb(1)) - r_top_cz < 1.0e5_dp*mirror_atm_km) then
+          call mirror_b_block(ib, bm)
+          have_bm = .true.
+        end if
+      end if
       call cz_bind(ib)
       do i = 1, nb(1)
         ig = Key_IB(KI+1, ib)*nb(1) + i
@@ -1456,6 +1493,21 @@ contains
             kg = Key_IB(KI+3, ib)*nb(3) + k
             fe = 1.0_dp + (fm(Key_IB(KP, ib), jg, kg) - 1.0_dp)*w
             rn = fe*rp
+            if (have_bm) then
+              ! the mirrored field (beta kept, cos^2 taper from mirror_atm_km/2 to
+              ! mirror_atm_km); the gas at init_file's T with p_gas = p - B^2/8 pi
+              ! (rho scaled: 1D magnetostatic where beta is uniform)
+              wb = 0.0_dp
+              if (zk < mirror_atm_km) wb = 1.0_dp
+              if (zk > 0.5_dp*mirror_atm_km .and. zk < mirror_atm_km) &
+                  wb = cos(0.5_dp*pi*(zk - 0.5_dp*mirror_atm_km)/(0.5_dp*mirror_atm_km))**2
+              State_GVB(i, j, k, br_:bp_, ib) = wb*bm(i, j, k, :)
+              State_GVB(i, j, k, psi_, ib) = 0.0_dp
+              pb = sum(State_GVB(i, j, k, br_:bp_, ib)**2)/(8.0_dp*pi)
+              pp = fe*exp(out(F_LNP))
+              rn = rn*max(0.1_dp, 1.0_dp - pb/pp)
+              bmax = max(bmax, sqrt(8.0_dp*pi*pb));  gmin = min(gmin, max(0.1_dp, 1.0_dp - pb/pp))
+            end if
             sn = eos_s_from_rho_T(tab, rn, Tp, s_guess=sp)
             State_GVB(i, j, k, rho1_, ib) = (rn - rho0(i))/rq(i)
             State_GVB(i, j, k, s1_, ib) = sn - s0(i)
@@ -1472,6 +1524,12 @@ contains
         atm_match_z_km(2), ' km); min rho/rho0 there ', qmin
     call arbor_print(msg)
     if (qmin < 0.9_dp) call arbor_print('  atm_match_base: WARNING rho < 0.9 rho0 in the lower atmosphere (the background rule rho0 <= rho)')
+    if (mirror) then
+      bmax = arbor_max(bmax);  gmin = arbor_min(gmin)
+      write(msg, '(A,F7.1,A,F8.1,A,F7.4)') '  import_mirror_b: field continued into the atmosphere below ', mirror_atm_km, &
+          ' km (total-pressure match); max |B| there ', bmax, ' G, min p_gas/p ', gmin
+      call arbor_print(msg)
+    end if
   end subroutine cz_match_base
 
   ! The time, step and restart numbers of the export (state_export_meta.bin),
