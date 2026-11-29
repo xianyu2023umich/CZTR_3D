@@ -4,6 +4,12 @@
 ! out_dir/extremes.txt (place of min (rho-rho0)/rho0 below the photosphere,
 ! max v_A, max |B| above the photosphere, max Mach below 20 Mm) and
 ! footpoints.txt; profiles every 50 steps. 600 steps (~8 min).
+! The crash column is known from l4rel's stderr (cz3d.e3770986): the whole
+! column (-21.56, 130.78) went NaN, next to the footpoints' Mach 1.6-1.7
+! site (-22.2, 130.5) at 1.4-1.7 Mm. So also the box output around it
+! (2 deg, -2 .. 10 Mm): every 10 steps, and every step from step 634480
+! (~40 steps before l4rel's blow-up at 634519) with each operator's change
+! of s1 and v_r per cell (box_fine_from), to name the operator. ~1-2 GB.
 ! The MLT flux memory is not in the restart, so the run is not bit-identical
 ! to l4rel: a blow-up at about the same time and place says it is physical.
 ! restart_from is filled in with the newest restart (not committed):
@@ -39,6 +45,7 @@
   t_end = 1.0e9, n_step_max = 600, dt_max = 20.0
   n_log = 1, dt_prof = 0.0, prof_every = 50, plot_dt = 0.0, restart_dt = 0.0
   dump_shells = 168, 169, 182, 196, 197, 210, 225, 350
+  box_lat_deg = -21.56, box_lon_deg = 130.78, box_radius_deg = 2.0, box_z_km = -2000.0, 10000.0, box_every = 10, box_fine_from = 634480
   wall_time_margin = 900.0
   export_state = .false.
 /

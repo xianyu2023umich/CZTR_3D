@@ -73,8 +73,20 @@ Timeline (log.txt; t from the release):
   the horizontal fast speed there is 75-100 km/s at the end. No dt warning
   before the blow-up.
 
-Not known: WHERE the blow-up happened and WHICH operator ran away. The run
-wrote no crash dump, and nothing in the logs names the cell.
+WHERE (stderr, cz3d.e3770986, found after the first write-up): rank 353
+reported "NaN in the state" for the WHOLE column (-21.56, 130.78) (Yang
+patch, level 2): the first NaN cell of every one of its 20 radial blocks,
+cell 1 (-200 Mm) to cell 533 (5.4 Gm) - the whole-column implicit solves
+spread one bad cell over the column (as l4atm4: NaN top to bottom). The
+column sits ~1 deg (2 cells) from the footpoints' max Mach site (-22.17,
+130.50) / (-22.48, 130.35): Mach 1.55 -> 1.69 at 1.44 -> 1.67 Mm, T
+6500-6900 K, for the last ~450 steps (~9 min) before the blow-up, rising;
+and from the lowest 1 Mm pressure (-21.79, 132.32), 0.77 of the mean, for
+the last ~30 min. One region: a supersonic flow at the top of the
+chromosphere / base of the TR that persisted and climbed, then the column
+went NaN within 19 steps.
+
+Not known: WHICH operator ran away, and what the field there is.
 
 ## 3. Hypotheses (to be tested, not conclusions)
 
@@ -93,7 +105,8 @@ H3. An operator instability that needs only moderate field: field-aligned
 
 ## 4. Diagnostic plan
 
-1. LOCATE (runs/casc047_l4rel_dbg1.nml, code 2026-11-28): restart from the
+1. LOCATE + BOX (runs/casc047_l4rel_dbg1.nml; the box was added once the
+   column was known, code 2026-11-28): restart from the
    last restart (t = 3600 s), every step logged; new out_dir/extremes.txt
    gives each step the place (lat, lon, z, T, rho, |B|) of the min (rho -
    rho0)/rho0 below the photosphere, max v_A (-2..20 Mm), max |B| above the
