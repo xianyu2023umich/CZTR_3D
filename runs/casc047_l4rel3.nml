@@ -1,0 +1,53 @@
+! casc047_l4rel2 continued with the GLM damping set by the cell's LARGEST
+! size (2026-11-29). l4rel2's plot (step 641292) showed div B at 20-40% of
+! |grad B| above the photosphere (0.02 below -1 Mm): psi was damped as
+! exp(-dt alpha c_h/dx_min) with dx_min = dr = 31 km while the cells are
+! 5.7 Mm wide, so horizontal div B modes were ~15x overdamped and only
+! diffused (e-folding ~1 h for 4-cell structures). New option glm_damp_dx =
+! 'max' with alpha_glm = 6 (~2 pi): horizontal grid modes critically damped,
+! all modes decay in ~dx_h/(pi c_h) ~ 30 s; radial modes slower than before
+! (~30 s instead of ~1 s) but they also travel out at c_h. The damping is an
+! exact exponential: no stability effect. c_h as l4rel2 ('fast' + the
+! Courant cap 2.0; glm_ch = 'cap' was unstable in a stand-in).
+! - 1.875 deg stand-in (scratchpad hB, 40 steps): stable, the solution
+!   otherwise as with 'min'. Defaults bit-identical (l4tt, l4satt).
+! - Watch: divb.txt (new: rms div B / rms term magnitudes in height bands;
+!   the first line = l4rel2's end), log.txt, extremes.txt; plot at the end
+!   (-2..10 Mm, divBrel now = div B/(|d_r| + |d_theta| + |d_phi| terms)).
+! 2 h of model time from l4rel2's last restart:
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 04:00:00 tools/job.stampede3 runs/casc047_l4rel3.nml
+&cz3d
+  restart_from = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4rel2/restart_00641292.rst'
+  restart_new_output = .true.
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4rel3'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., freeze_side = 'none', atm_match_base = .false.
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  glm_cfl_cap = 2.0, glm_damp_dx = 'max', alpha_glm = 6.0
+  use_B = .true., b_seed = 'none', b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., wave_cfl_cs_only = .true.
+  b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.53564e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 0.0, restart_dt = 1800.0
+  dump_shells = 168, 169, 182, 196, 197, 210, 225, 350
+  box_lat_deg = -21.56, box_lon_deg = 130.78, box_radius_deg = 2.0, box_z_km = -2000.0, 10000.0, box_every = 100
+  wall_time_margin = 900.0
+  export_state = .true.
+  plot_at_end = .true., plot_z_km = -2000.0, 10000.0
+/

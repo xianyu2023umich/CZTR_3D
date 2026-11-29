@@ -1016,8 +1016,14 @@ contains
     real(dp) :: S(0:n_r, 19), L(0:n_r), Lres(1:n_r), mach, mach_r, dmin, vrmax, vhmax, cs, ds_h, dr_h, out(n_field), rho
     real(dp) :: bmax, emag, ekin, eratio, divb_rel, sd, sb, dxm, wl, wi, lz, tcor, vamax, n_cap, n_all, trmin, trmax
     integer :: nt                                   ! the top of the CZ (L_top, the L range): the join with the atmosphere
-    integer :: jb, ib, i, j, k
+    integer :: jb, ib, i, j, k, m
     character(len=300) :: line
+    ! use_B: rms(div B)/rms(sum of div B's term magnitudes) in height bands
+    ! [km] (out_dir/divb.txt): 0 clean, ~1 all divergence; grid-independent
+    real(dp), parameter :: zband(0:6) = [-1.0e30_dp, -1000.0_dp, 0.0_dp, 2000.0_dp, 5000.0_dp, 20000.0_dp, 1.0e30_dp]
+    real(dp) :: bd(6), bs(6)
+    real(dp), allocatable :: ds_C(:, :, :)
+    integer, save :: u_divb = 0
     mach = 0.0_dp;  mach_r = 0.0_dp;  vrmax = 0.0_dp;  vhmax = 0.0_dp;  dmin = huge(1.0_dp);  bmax = 0.0_dp
     vamax = 0.0_dp;  n_cap = 0.0_dp;  n_all = 0.0_dp
     do jb = 1, nBlock
@@ -1066,17 +1072,24 @@ contains
     if (use_B) then
       ! rms(div B dx_min) / rms|B| over all cells (ghosts filled first)
       call arbor_fill_ghosts(State_GVB, n_ghost=2, faces_only=.true.)
-      sd = 0.0_dp;  sb = 0.0_dp
+      sd = 0.0_dp;  sb = 0.0_dp;  bd = 0.0_dp;  bs = 0.0_dp
+      allocate(ds_C(nb(1), nb(2), nb(3)))
       do jb = 1, nBlock
         ib = iBlockList_I(jb)
         call cz_bind(ib)
-        call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C)
+        call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C, ds_C)
         do k = 1, nb(3)
           do j = 1, nb(2)
             do i = 1, nb(1)
               dxm = min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sin(Metric_DB(2, ib)%X_I(j))*Metric_DB(3, ib)%Dx_I(k))
               sd = sd + (divB_C(i, j, k)*dxm)**2
               sb = sb + sum(State_GVB(i, j, k, br_:bp_, ib)**2)
+              do m = 1, 6
+                if (z_c(i) >= zband(m-1)*1.0e5_dp .and. z_c(i) < zband(m)*1.0e5_dp) then
+                  bd(m) = bd(m) + vol_c(i)*divB_C(i, j, k)**2
+                  bs(m) = bs(m) + vol_c(i)*ds_C(i, j, k)**2
+                end if
+              end do
             end do
           end do
         end do
@@ -1084,6 +1097,18 @@ contains
       call cz_unbind()
       sd = arbor_sum(sd);  sb = arbor_sum(sb)
       divb_rel = sqrt(sd/max(sb, tiny(1.0_dp)))
+      do m = 1, 6
+        bd(m) = arbor_sum(bd(m));  bs(m) = arbor_sum(bs(m))
+      end do
+      if (is_root) then
+        if (u_divb == 0) then
+          open(newunit=u_divb, file=trim(out_dir)//'/divb.txt', status='unknown', position='append', action='write')
+          write(u_divb, '(A)') '# step  t[s]  rms(div B)/rms(|d_r term| + |d_theta term| + |d_phi term|) for z [km] in' // &
+              ' (<-1000, -1000..0, 0..2000, 2000..5000, 5000..20000, >20000); shell-volume-weighted, 0 = clean, ~1 = all divergence'
+        end if
+        write(u_divb, '(I9,ES14.6,6ES11.3)') iStep, t, (sqrt(bd(m)/max(bs(m), tiny(1.0_dp))), m = 1, 6)
+        flush(u_divb)
+      end if
       call mhd_exchange(wl, wi)
     end if
     call horizontal_sums(S, .false.)
@@ -1357,11 +1382,13 @@ contains
     integer, parameter :: o = 8
     character(len=300) :: name
     real(dp), allocatable :: P_GVB(:,:,:,:,:)
-    real(dp) :: out(n_field), rhop, e(3,3), vc(3), bc(3), b2, p, dxm
+    real(dp) :: out(n_field), rhop, e(3,3), vc(3), bc(3), b2, p
+    real(dp) :: ds_C(nb(1), nb(2), nb(3))
     logical :: keep(nBlock)
     integer :: jb, ib, i, j, k, n, q
-    ! use_B: also div B dx_min/|B| (relative; |B| >= 1e-3 G), beta, v_A
-    ! [km/s] and psi
+    ! use_B: also div B/(|d_r term| + |d_theta term| + |d_phi term|)
+    ! (divBrel, in [-1, 1]: 0 clean, +-1 all divergence; grid-independent),
+    ! beta, v_A [km/s] and psi
     n = merge(16, 9, use_B)
     allocate(P_GVB(1-ng:nb(1)+ng, 1-ng:nb(2)+ng, 1-ng:nb(3)+ng, o + n, nBlockMax))
     P_GVB = 0.0_dp
@@ -1371,7 +1398,7 @@ contains
       ib = iBlockList_I(jb)
       call cz_bind(ib)
       keep(jb) = z_c(nb(1)) >= plot_z_km(1)*1.0e5_dp .and. z_c(1) <= plot_z_km(2)*1.0e5_dp
-      if (use_B) call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C)
+      if (use_B) call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C, ds_C)
       do k = 1, nb(3)
         do j = 1, nb(2)
           e = sph_basis(Metric_DB(2, ib)%X_I(j), Metric_DB(3, ib)%X_I(k))
@@ -1395,8 +1422,7 @@ contains
             P_GVB(i, j, k, o+q+9, ib) = norm2(State_GVB(i, j, k, vr_:vp_, ib))/sqrt(out(F_GAMMA1)*p/rhop)
             if (use_B) then
               b2 = sum(State_GVB(i, j, k, br_:bp_, ib)**2)
-              dxm = min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k))
-              P_GVB(i, j, k, o+13, ib) = divB_C(i, j, k)*dxm/max(sqrt(b2), 1.0e-3_dp)
+              P_GVB(i, j, k, o+13, ib) = divB_C(i, j, k)/max(ds_C(i, j, k), tiny(1.0_dp))
               P_GVB(i, j, k, o+14, ib) = 8.0_dp*pi*p/max(b2, 1.0e-30_dp)
               P_GVB(i, j, k, o+15, ib) = sqrt(b2/(4.0_dp*pi*rhop))/1.0e5_dp
               P_GVB(i, j, k, o+16, ib) = State_GVB(i, j, k, psi_, ib)

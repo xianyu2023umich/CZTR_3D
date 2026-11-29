@@ -233,8 +233,19 @@ module cz3d_params_mod
   ! 'cfl' (the largest the cell's step allows: glm_cfl_frac cfl / [(1/dr +
   ! 1/(r dtheta) + 1/(r sin theta dphi)) dt_cell], at least c_s0/xi + v_A;
   ! much faster than 'fast' wherever the cell's step is below its own limit,
-  ! e.g. deep cells under global stepping)
+  ! e.g. deep cells under global stepping) or 'cap' (exactly glm_cfl_cap/
+  ! [(1/dr + 1/(r dtheta) + 1/(r sin theta dphi)) dt_cell] in every cell: the
+  ! fastest cleaning the 4-stage RK allows with that margin; needs
+  ! glm_cfl_cap > 0; the first step, without a dt yet, as 'fast')
   character(len=8) :: glm_ch = 'fast'
+  ! the length in the psi damping exp(-dt alpha_glm c_h/dx): 'min' (the
+  ! cell's smallest size) or 'max' (its largest). The damping is optimal
+  ! (critical) for a div B mode of wavenumber k at alpha c_h/dx ~ 2 c_h k;
+  ! with 'min' on cells 31 km x 5.7 Mm (the atmosphere at 0.47 deg) the
+  ! horizontal modes are ~15x overdamped and div B only diffuses across
+  ! them (e-folding ~1 h for 4-cell structures, casc047_l4rel2). 'max' with
+  ! alpha_glm ~ 2 pi: horizontal grid modes critical, all modes ~ dx_h/(pi c_h)
+  character(len=8) :: glm_damp_dx = 'min'
   ! glm_cfl_cap > 0: c_h at most glm_cfl_cap/[(1/dr + 1/(r dtheta) + 1/(r
   ! sin theta dphi)) dt_cell], the GLM wave's Courant number. The psi - B
   ! wave is explicit in every direction, also where si_radial (+ si_alfven,
@@ -805,7 +816,7 @@ module cz3d_params_mod
   ! itself). Default off
   logical :: turb_quench = .false.
 
-  namelist /cz3d/ plot_z_km, glm_cfl_cap, import_b_dir, import_b_cells, freeze_cell, turb_top_km, turb_c_eta, turb_c_nu, turb_c_gamma, turb_gamma_form, turb_gamma_k, mlt_gough_tayler, turb_quench, cond_limiter, cond_hot_to_cold, box_fine_from, H_B_rho_exp, va_cap_horizontal, overlap_fills, grey_atm_blocks, b_eta_radial, phot_band_file, phot_n_lambda, phot_lambda_A, phot_z_km, euv_dt, euv_at_end, euv_trac, euv_n_view, euv_npix, euv_lon_deg, euv_lat_deg, euv_fov_rsun, euv_table, b_smooth_cells, test_freeze_b, b_eta_dr, b_eta_cs, test_b_diff_only, b_diff_form, b_diffusion_h, b_diff_limiter, cond_dB0_G, cond_dB_zj_km, cond_dB_w_km, si_alfven, wave_cfl_cs_only, trac_Tc, trac_Tlow, si_radial, si_cfl, si_diff_cap, si_z_km, si_diff_precond, wave_cfl_max, atm_match_base, atm_match_on_restart, atm_match_z_km, v_damp_time_s, v_damp_ramp_s, cond_tau_fsat, box_lat_deg, box_lon_deg, box_radius_deg, box_z_km, box_every, H_B_sat_G, import_cz_on_restart, freeze_side, v_damp_below_km, v_damp_above_km, v_damp_taper_km, freeze_cz_mode, freeze_float_cells, ghost_limiter, mf_iter, mf_alpha, dpf_edge_cells, dpf_eps, dpf_operator, dpf_tol, dpf_maxit, dpf_check, v_damp_n, v_damp_steps, v_damp_ramp, pfss_lmax, pfss_iter, pfss_check, plot_at_end, va_dt_target, va_floor_cs, H_B, lambda_B_km, n_gate, cond_along_b, b_iso_G, b_seed_rss_rsun, H_c, lambda_c_km, H_ext, lambda_ext_rsun, cond_r_rsun, alpha_cl, use_atmosphere, use_conduction, use_losses, use_heating, z_atm_km, w_atm_km, H_peak, z_heat_km, &
+  namelist /cz3d/ glm_damp_dx, plot_z_km, glm_cfl_cap, import_b_dir, import_b_cells, freeze_cell, turb_top_km, turb_c_eta, turb_c_nu, turb_c_gamma, turb_gamma_form, turb_gamma_k, mlt_gough_tayler, turb_quench, cond_limiter, cond_hot_to_cold, box_fine_from, H_B_rho_exp, va_cap_horizontal, overlap_fills, grey_atm_blocks, b_eta_radial, phot_band_file, phot_n_lambda, phot_lambda_A, phot_z_km, euv_dt, euv_at_end, euv_trac, euv_n_view, euv_npix, euv_lon_deg, euv_lat_deg, euv_fov_rsun, euv_table, b_smooth_cells, test_freeze_b, b_eta_dr, b_eta_cs, test_b_diff_only, b_diff_form, b_diffusion_h, b_diff_limiter, cond_dB0_G, cond_dB_zj_km, cond_dB_w_km, si_alfven, wave_cfl_cs_only, trac_Tc, trac_Tlow, si_radial, si_cfl, si_diff_cap, si_z_km, si_diff_precond, wave_cfl_max, atm_match_base, atm_match_on_restart, atm_match_z_km, v_damp_time_s, v_damp_ramp_s, cond_tau_fsat, box_lat_deg, box_lon_deg, box_radius_deg, box_z_km, box_every, H_B_sat_G, import_cz_on_restart, freeze_side, v_damp_below_km, v_damp_above_km, v_damp_taper_km, freeze_cz_mode, freeze_float_cells, ghost_limiter, mf_iter, mf_alpha, dpf_edge_cells, dpf_eps, dpf_operator, dpf_tol, dpf_maxit, dpf_check, v_damp_n, v_damp_steps, v_damp_ramp, pfss_lmax, pfss_iter, pfss_check, plot_at_end, va_dt_target, va_floor_cs, H_B, lambda_B_km, n_gate, cond_along_b, b_iso_G, b_seed_rss_rsun, H_c, lambda_c_km, H_ext, lambda_ext_rsun, cond_r_rsun, alpha_cl, use_atmosphere, use_conduction, use_losses, use_heating, z_atm_km, w_atm_km, H_peak, z_heat_km, &
       T_floor, rho_floor, f_cfl_cond, dt_rad_factor, atomic_dir, coronal_file, freeze_cz, diff_top_above_km, grid_file, init_file, table_file, opacity_file, out_dir, n_r_cells, n_theta, n_phi, nb_r, mr_levels, mr_extrapolate, mr_relevel, mr_relevel_dt, mr_by_shell, qconv_face, nb_theta, &
       nb_phi, cfl, t_end, dt_max, n_step_max, n_log, dt_prof, plot_dt, use_radiation, use_convection, &
       use_hyperbolic, alpha_mlt, L_bottom_Lsun, grey_tau_above, mlt_switch, mlt_R0, mlt_p, mlt_wall_hp, use_diffusion, &
@@ -836,7 +847,9 @@ contains
     if (wall_time_max > 0.0_dp .and. wall_time_margin >= wall_time_max) call arbor_abort('wall_time_margin must be below wall_time_max')
     if (wall_check_steps < 1) call arbor_abort('wall_check_steps must be >= 1')
     if (coriolis /= 'split' .and. coriolis /= 'rk') call arbor_abort('coriolis must be split or rk')
-    if (glm_ch /= 'fast' .and. glm_ch /= 'cfl') call arbor_abort('glm_ch must be fast or cfl')
+    if (glm_ch /= 'fast' .and. glm_ch /= 'cfl' .and. glm_ch /= 'cap') call arbor_abort('glm_ch must be fast, cfl or cap')
+    if (glm_ch == 'cap' .and. glm_cfl_cap <= 0.0_dp) call arbor_abort("glm_ch = 'cap' needs glm_cfl_cap > 0")
+    if (glm_damp_dx /= 'min' .and. glm_damp_dx /= 'max') call arbor_abort('glm_damp_dx must be min or max')
     if (b_seed /= 'none' .and. b_seed /= 'toroidal' .and. b_seed /= 'dipole' .and. b_seed /= 'pfss' &
         .and. b_seed /= 'dpf') call arbor_abort('b_seed must be none, toroidal, dipole, pfss or dpf')
     if (import_cz_on_restart .and. (len_trim(restart_from) == 0 .or. len_trim(import_dir) == 0 .or. .not. use_atmosphere)) &

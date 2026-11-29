@@ -50,6 +50,8 @@ contains
     call cz_unbind()
     rsst_h2012 = rsst_form == 'hotta2012'
     glm_cfl = glm_ch == 'cfl'
+    glm_capm = glm_ch == 'cap'
+    glm_dmax = glm_damp_dx == 'max'
     grey_i0_g = 1                                 ! first cell of the implicit grey solve (whole column)
     if (grey_top_km > 0.0_dp) then
       ! (a deep top, the cascade: no cell within grey_top_km of the photosphere;

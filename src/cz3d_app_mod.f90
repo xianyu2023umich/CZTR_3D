@@ -211,6 +211,8 @@ module cz3d_app_mod
   ! where va_cap_horizontal leaves it out (the semi-implicit radial range)
   real(dp), allocatable :: drc_r(:)
   logical :: glm_cfl = .false.                    ! glm_ch == 'cfl' (a flag for the cell loops)
+  logical :: glm_capm = .false.                   ! glm_ch == 'cap'
+  logical :: glm_dmax = .false.                   ! glm_damp_dx == 'max'
   ! derived's outputs (need: a sum of them) and cell sets
   integer, parameter :: D_P1 = 1, D_CS = 2, D_T = 4
   integer, parameter :: C_ALL = 1, C_FACES1 = 2, C_INTERIOR = 3, C_SHELL = 4
@@ -1996,7 +1998,7 @@ contains
     integer, intent(in) :: ib
     integer :: i, j, k
     real(dp) :: b(3), v(3), jj(3), ch, rho, rp, b2, vm, dxm, dxg, csl, cap, f, s_inv
-    logical :: capon, glmc
+    logical :: capon, glmc, glmk
     integer :: i0, i1
     call tic(T_R_MCURL)
     ! J = curl B (B straight from the state: a contiguous section, no copy)
@@ -2060,6 +2062,7 @@ contains
     ! kept this loop scalar
     capon = va_dt_target > 0.0_dp
     glmc = glm_cfl .and. dt_now > 0.0_dp
+    glmk = glm_capm .and. dt_now > 0.0_dp
     associate (dth => Metric_DB(2, ib)%Dx_I, dph => Metric_DB(3, ib)%Dx_I)
       do k = 1, nb(3)
         do j = 1, nb(2)
@@ -2090,6 +2093,7 @@ contains
             ch = csl + sqrt(f*b2/(four_pi*rp))
             s_inv = 1.0_dp/drdxi_c(i) + 1.0_dp/(r_c(i)*dth(j)) + 1.0_dp/(r_c(i)*sn_t(j)*dph(k))
             ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*(tsc(i)*dt_now))), ch, glmc)
+            ch = merge(glm_cfl_cap/(s_inv*(tsc(i)*dt_now)), ch, glmk)
             if (glm_cfl_cap > 0.0_dp .and. dt_now > 0.0_dp) ch = min(ch, glm_cfl_cap/(s_inv*(tsc(i)*dt_now)))
             R_CV(i, j, k, psi_) = -ch**2*divB_C(i, j, k)
           end do
@@ -2166,10 +2170,13 @@ contains
 
   ! Divergence of the spherical-component vector A_GV at the interior cells:
   !   (1/r^2) d_r(r^2 A_r) + [d_theta(sin theta A_theta) + d_phi A_phi] / (r sin theta)
-  subroutine div_block(A_GV, ib, Dv)
+  ! Ds (optional): the sum of the three terms' magnitudes (|Dv|/Ds in [0, 1]
+  ! is a grid-independent relative divergence: 1 = all divergence)
+  subroutine div_block(A_GV, ib, Dv, Ds)
     real(dp), intent(in) :: A_GV(1-ng:, 1-ng:, 1-ng:, :)
     integer, intent(in) :: ib
     real(dp), intent(out) :: Dv(:, :, :)
+    real(dp), intent(out), optional :: Ds(:, :, :)
     integer :: i, j, k
     associate (th => Metric_DB(2, ib)%X_I)
       do k = 1 - ng, nb(3) + ng
@@ -2187,6 +2194,7 @@ contains
           end do
         end do
       end do
+      if (present(Ds)) Ds = abs(Dv)
       do k = 1 - ng, nb(3) + ng
         do j = 1 - ng, nb(2) + ng
           W_G(:, j, k) = sin(th(j))*A_GV(:, j, k, 2)
@@ -2201,11 +2209,21 @@ contains
           end do
         end do
       end do
+      if (present(Ds)) then
+        do k = 1, nb(3)
+          do j = 1, nb(2)
+            do i = 1, nb(1)
+              Ds(i, j, k) = Ds(i, j, k) + (abs(D_C(i, j, k)) + abs(Dr_C(i, j, k)))/(r_c(i)*sin(th(j)))
+            end do
+          end do
+        end do
+      end if
     end associate
   end subroutine div_block
 
   ! The GLM cleaning speed of a cell: c_s0/xi + v_A ('fast'; v_A capped, see
-  ! va_eff), or the largest its step allows ('cfl', see glm_ch), at least the former
+  ! va_eff), or the largest its step allows ('cfl', see glm_ch), at least the former,
+  ! or exactly glm_cfl_cap's Courant number ('cap')
   real(dp) function ch_cell(i, j, k, ib) result(ch)
     integer, intent(in) :: i, j, k, ib
     real(dp) :: s_inv, dti
@@ -2219,6 +2237,7 @@ contains
         + 1.0_dp/(r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k))
     dti = tsc(i)*dt_now
     ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*dti)), ch, glm_cfl .and. dt_now > 0.0_dp)
+    ch = merge(glm_cfl_cap/(s_inv*dti), ch, glm_capm .and. dt_now > 0.0_dp)     ! ('cap')
     if (glm_cfl_cap > 0.0_dp .and. dt_now > 0.0_dp) ch = min(ch, glm_cfl_cap/(s_inv*dti))
   end function ch_cell
 
@@ -2380,8 +2399,9 @@ contains
     end function core
   end subroutine angular_momentum
 
-  ! GLM: psi damped over the step by exp(-dt alpha_glm c_h / dx_min) (each
-  ! shell's own step with local stepping)
+  ! GLM: psi damped over the step by exp(-dt alpha_glm c_h / dx) with dx the
+  ! cell's smallest size (glm_damp_dx 'min') or largest ('max') (each shell's
+  ! own step with local stepping)
   subroutine glm_damp(ib, dt)
     integer, intent(in) :: ib
     real(dp), intent(in) :: dt
@@ -2392,7 +2412,8 @@ contains
         sth = sin(Metric_DB(2, ib)%X_I(j))
         do i = 1, nb(1)
           ch = ch_cell(i, j, k, ib)
-          dxm = min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sth*Metric_DB(3, ib)%Dx_I(k))
+          dxm = merge(max(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sth*Metric_DB(3, ib)%Dx_I(k)), &
+              min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sth*Metric_DB(3, ib)%Dx_I(k)), glm_dmax)
           State_GVB(i, j, k, psi_, ib) = State_GVB(i, j, k, psi_, ib)*exp(-tsc(i)*dt*alpha_glm*ch/dxm)
         end do
       end do
