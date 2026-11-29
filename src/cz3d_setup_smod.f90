@@ -1199,25 +1199,39 @@ contains
   ! Index of the export files in import_dir (every rank: the keys only, read
   ! by seeking): file, position and key of every exported block
   module subroutine import_open()
+    if (allocated(imp_key)) return
+    call export_index(import_dir, imp_key, imp_file, imp_pos, imp_nb, imp_nv)
+    if (any(imp_nb(2:3) /= nb(2:3))) call arbor_abort('cz3d: import: the horizontal block size differs')
+    ! the export's top (cells): a taller run (the cascade) starts its blocks
+    ! above it from the init file (import_block)
+    imp_top = maxval(imp_key(KI+1, :) + 1)*imp_nb(1)
+    if (mod(imp_nb(1), nb(1)) /= 0) call arbor_abort('cz3d: import: the radial block size must divide the exported one')
+  end subroutine import_open
+
+  ! The index of the export files state_export_r*.bin in dir: key, file and
+  ! stream position of every exported block, the block size and variables
+  subroutine export_index(dir, key_K, file_K, pos_K, nbo, nvo)
+    character(len=*), intent(in) :: dir
+    integer, allocatable, intent(out) :: key_K(:,:), file_K(:)
+    integer(i8), allocatable, intent(out) :: pos_K(:)
+    integer, intent(out) :: nbo(3), nvo
     integer :: u, n, nbf(3), nvf, f, k, m
     integer(i8) :: rec, pos
     character(len=300) :: name
     logical :: exists
-    integer, allocatable :: key_K(:,:), file_K(:)
-    integer(i8), allocatable :: pos_K(:)
-    if (allocated(imp_key)) return
     m = 0
+    nbo = 0;  nvo = 0
     allocate(key_K(KEY_LEN, 0), file_K(0), pos_K(0))
     do f = 0, 99999
-      write(name, '(A,A,I4.4,A)') trim(import_dir), '/state_export_r', f, '.bin'
+      write(name, '(A,A,I4.4,A)') trim(dir), '/state_export_r', f, '.bin'
       inquire(file=trim(name), exist=exists)
       if (.not. exists) exit
       open(newunit=u, file=trim(name), access='stream', form='unformatted', status='old', action='read')
       read(u) n, nbf, nvf
       if (f == 0) then
-        imp_nb = nbf
-        imp_nv = nvf
-      else if (any(nbf /= imp_nb) .or. nvf /= imp_nv) then
+        nbo = nbf
+        nvo = nvf
+      else if (any(nbf /= nbo) .or. nvf /= nvo) then
         call arbor_abort('cz3d: import: the export files differ in block size or variables')
       end if
       rec = 4_i8*KEY_LEN + 8_i8*product(int(nbf, i8))*nvf
@@ -1232,16 +1246,8 @@ contains
       m = m + n
       close(u)
     end do
-    if (m == 0) call arbor_abort('cz3d: import: no state_export files in '//trim(import_dir))
-    if (any(imp_nb(2:3) /= nb(2:3))) call arbor_abort('cz3d: import: the horizontal block size differs')
-    ! the export's top (cells): a taller run (the cascade) starts its blocks
-    ! above it from the init file (import_block)
-    imp_top = maxval(key_K(KI+1, 1:m) + 1)*imp_nb(1)
-    if (mod(imp_nb(1), nb(1)) /= 0) call arbor_abort('cz3d: import: the radial block size must divide the exported one')
-    call move_alloc(key_K, imp_key)
-    call move_alloc(file_K, imp_file)
-    call move_alloc(pos_K, imp_pos)
-  end subroutine import_open
+    if (m == 0) call arbor_abort('cz3d: import: no state_export files in '//trim(dir))
+  end subroutine export_index
 
   ! The finest horizontal level of the exported blocks
   module integer function import_max_level() result(l)
@@ -1263,19 +1269,27 @@ contains
   integer function import_record(key, radial) result(r)
     integer, intent(in) :: key(KEY_LEN)
     logical, intent(in) :: radial
+    r = export_record(imp_key, imp_nb(1), key, radial)
+  end function import_record
+
+  ! The record of an export index (key_K, radial block size nbr) holding
+  ! block key (see import_record), 0 if none
+  integer function export_record(key_K, nbr, key, radial) result(r)
+    integer, intent(in) :: key_K(:,:), nbr, key(KEY_LEN)
+    logical, intent(in) :: radial
     integer :: m
     r = 0
-    do m = 1, size(imp_key, 2)
-      if (imp_key(KP, m) /= key(KP)) cycle
-      if (any(imp_key(KL+2:KL+3, m) /= key(KL+2:KL+3))) cycle
-      if (any(imp_key(KI+2:KI+3, m) /= key(KI+2:KI+3))) cycle
+    do m = 1, size(key_K, 2)
+      if (key_K(KP, m) /= key(KP)) cycle
+      if (any(key_K(KL+2:KL+3, m) /= key(KL+2:KL+3))) cycle
+      if (any(key_K(KI+2:KI+3, m) /= key(KI+2:KI+3))) cycle
       if (radial) then
-        if (imp_key(KI+1, m) /= (key(KI+1)*nb(1))/imp_nb(1)) cycle
+        if (key_K(KI+1, m) /= (key(KI+1)*nb(1))/nbr) cycle
       end if
       r = m
       return
     end do
-  end function import_record
+  end function export_record
 
   ! The block's state from the export files in import_dir: its radial part of
   ! the exported block at the same place (the export may hold whole columns
@@ -1305,7 +1319,43 @@ contains
     close(u)
     i0 = Key_IB(KI+1, iBlock)*nb(1) - imp_key(KI+1, m)*imp_nb(1)
     State_GVB(1:nb(1), 1:nb(2), 1:nb(3), 1:min(nv, imp_nv), iBlock) = buf(i0+1:i0+nb(1), :, :, 1:min(nv, imp_nv))
+    if (len_trim(import_b_dir) > 0) call import_b_block(iBlock)
   end subroutine import_block
+
+  ! import_b_dir: the field (B_r, B_theta, B_phi; psi = 0) of block iBlock's
+  ! cells 1..import_b_cells from the export in import_b_dir (a use_B run on
+  ! the same horizontal grid), B = 0 above; the gas stays import_dir's
+  subroutine import_b_block(iBlock)
+    integer, intent(in) :: iBlock
+    integer, allocatable, save :: key_K(:,:), file_K(:)
+    integer(i8), allocatable, save :: pos_K(:)
+    integer, save :: nbb(3) = 0, nvb = 0, kb = 0
+    real(dp), allocatable :: buf(:,:,:,:)
+    integer :: m, u, i0, i, g
+    character(len=300) :: name
+    if (.not. allocated(key_K)) then
+      call export_index(import_b_dir, key_K, file_K, pos_K, nbb, nvb)
+      if (nvb < psi_) call arbor_abort('cz3d: import_b_dir: the export has no field (use_B)')
+      if (any(nbb(2:3) /= nb(2:3)) .or. mod(nbb(1), nb(1)) /= 0) &
+          call arbor_abort('cz3d: import_b_dir: the block size differs')
+      kb = maxval(key_K(KI+1, :) + 1)*nbb(1)
+      if (import_b_cells > 0) kb = min(kb, import_b_cells)
+    end if
+    State_GVB(:, :, :, br_:psi_, iBlock) = 0.0_dp
+    if (Key_IB(KI+1, iBlock)*nb(1) >= kb) return
+    m = export_record(key_K, nbb(1), Key_IB(:, iBlock), .true.)
+    if (m == 0) call arbor_abort('cz3d: import_b_dir: no exported block at this place (a different grid?)')
+    allocate(buf(nbb(1), nbb(2), nbb(3), nvb))
+    write(name, '(A,A,I4.4,A)') trim(import_b_dir), '/state_export_r', file_K(m), '.bin'
+    open(newunit=u, file=trim(name), access='stream', form='unformatted', status='old', action='read')
+    read(u, pos=pos_K(m) + 4_i8*KEY_LEN) buf
+    close(u)
+    i0 = Key_IB(KI+1, iBlock)*nb(1) - key_K(KI+1, m)*nbb(1)
+    do i = 1, nb(1)
+      g = Key_IB(KI+1, iBlock)*nb(1) + i
+      if (g <= kb) State_GVB(i, 1:nb(2), 1:nb(3), br_:bp_, iBlock) = buf(i0+i, :, :, br_:bp_)
+    end do
+  end subroutine import_b_block
 
   ! import_mirror_b: block iBlock lies above the export's top (imp_top). Its
   ! field: at each cell (height h = r - r_top above the old top face r_top)

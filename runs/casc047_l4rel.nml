@@ -1,0 +1,63 @@
+! Radial cascade at 0.47 deg, stage 3 of the L4 start (2026-11-28): the
+! FIELD RELEASE. The gas (all 560 cells, CZ + layer + atmosphere) from
+! casc047_l4hdatm's export (stage 2: hydro atmosphere on the relaxed L4
+! layer, CZ below cell 168 frozen); the field from casc047_l3's export
+! (import_b_dir, new option) in cells 1-168, B = 0 above. Everything
+! evolves; 3 h of model time.
+! - The frozen cells 1-168 of stages 1-2 are exactly casc047_l3's export, so
+!   its field fits the gas there. At the L3 top (-1.5 Mm) beta ~5000 (rms
+!   B_r 0.9 G, max 136 G at cell 168): the layer 169-196 digests the field
+!   before it reaches the photosphere.
+! - The L3 conductor top held B_r = 0 only at the face: the few strong
+!   vertical concentrations (5 cells > 50 G at cell 168) now end at the face
+!   with B = 0 above, a local div B error that GLM cleans.
+! - At the start the layer also picks up the CZ's horizontal flow (~0.9
+!   km/s at cell 168; stages 1-2 had a no-slip frozen face, v_h ~20 m/s at
+!   cell 169).
+! - MHD settings as casc047_l4atm4: k = 1 (physical, no wall), turb_top_km
+!   500, conduction along B (mc, cond_dB0_G 10), si_alfven, b_bc_top
+!   'radial', resistive field diffusion (needs whole-column si_radial: no
+!   freeze), no Alfven cap (va_max = 0). atm_match_base OFF: the atmosphere
+!   comes matched and relaxed from stage 2.
+! - 1.875 deg stand-in (scratchpad hdr, 40 steps from a 20-step stage-2
+!   stand-in export + the L3 stand-in export's field): field in cells <= 168
+!   as the L3 export (cell 140 rms |B| 862 vs 863 G), 0 above; dt 0.55 ->
+!   0.63 s; max |B| 8.1 kG (deep). Runs without import_b_dir bit-identical.
+! - Watch: log.txt (dt, max v_A, max |B|, min rho1/rho0, TR_min/TR_max),
+!   B in cells 169-196 (dump shells), the strong spots at cell 168 (-36.33,
+!   -0.70; the l4atm4 crash came next to it at the photosphere).
+! - Cost as l4atm4: ~0.6 s per step at dt ~0.5 s on 6 spr nodes, 3 h of
+!   model time ~4 h.
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 06:00:00 tools/job.stampede3 runs/casc047_l4rel.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
+  import_b_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3', import_b_cells = 168
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4rel'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., freeze_side = 'none', atm_match_base = .false.
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  use_B = .true., b_seed = 'none', b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., wave_cfl_cs_only = .true.
+  b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.52844e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 0.0, restart_dt = 1800.0
+  dump_shells = 168, 169, 182, 190, 196, 197, 210, 225, 252, 350
+  wall_time_margin = 900.0
+  export_state = .true.
+/
