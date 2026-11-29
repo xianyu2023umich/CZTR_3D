@@ -1,0 +1,59 @@
+! Radial cascade at 0.47 deg, stage 2 of the L4 start (2026-11-28): the
+! HYDRO atmosphere on the relaxed L4 layer, the CZ below cell 168 still
+! frozen. Imported from casc047_l4hd's export (196 cells, hydro only, cells
+! 169-196 relaxed for 0.5 d over the frozen casc047_l3) into the full grid
+! (560 cells, join at cell 196, outflow top), 2 h of model time.
+! - Plan (stage 1 casc047_l4hd, this stage 2, then 3): get a stable HD
+!   atmosphere + CZ first; stage 3 puts casc047_l3's field back below the L3
+!   top (beta ~5000 there) with zero field above and evolves everything.
+! - casc047_l4hd: the layer reached a STEADY state within ~3 h (profiles at
+!   3 h and 12 h agree to 1e-7): MLT carries the flux below -0.4 Mm,
+!   radiation above, L_top 0.984 = the MLT flux in through the frozen face;
+!   no resolved convection in the layer (rms v_r <= 130 m/s, rms v_h <= 160
+!   m/s, steady); rho1/rho0 rises to 0.18 at the top (the layer is warmer
+!   than the init background: L3's top entropy s1 = 5e6). dt 2.07 s.
+! - Hydro only: use_B = .false. (no cond_along_b, si_alfven: isotropic
+!   conduction), turb_c_eta = 0 (needs B). The rest as casc047_l4atm4:
+!   atm_match_base, si_radial + wave cap 1 (c_s only), TRAC 5e5/1.2e4,
+!   H_c + H_ext, turb_top_km 500.
+! - freeze_cell = 168 with si_z_km(1) = -1400 (implicit from cell 169 up).
+! - 1.875 deg stand-in (scratchpad hda, 40 steps from a 30-step l4hd
+!   stand-in export): atm_match f = 0.987, cells 140 and 168 bit-identical
+!   to the export, TR (1e5 K) at ~1.6 Mm, dt 0.49 -> 0.60 s (wave cap in the
+!   TR), chromospheric |v_r| 15 -> 28 km/s (the usual start-up flows).
+! - Watch: log.txt (dt, Mach, min rho1/rho0, TR_min/TR_max), the join cells
+!   190-200 (the layer's steady top downflow of ~80-120 m/s was against a
+!   wall; now it can go up), L_top.
+! - Cost: the frozen blocks (168 of 560 cells) are skipped; ~0.4-0.5 s per
+!   step at dt ~0.5 s on 6 spr nodes: 2 h of model time ~4-5 h.
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 06:00:00 tools/job.stampede3 runs/casc047_l4hdatm.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hd'
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 0.0, turb_c_nu = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., atm_match_base = .true.
+  freeze_side = 'cz', freeze_cell = 168
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  use_B = .false., wave_cfl_cs_only = .true.
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., si_z_km = -1400.0, 1.0e30, wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.52736e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 0.0, restart_dt = 1800.0
+  dump_shells = 168, 182, 190, 196, 197, 210, 225, 252, 350
+  wall_time_margin = 900.0
+  export_state = .true.
+/
