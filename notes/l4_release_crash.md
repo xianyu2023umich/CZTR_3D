@@ -169,3 +169,40 @@ Other observations from dbg1 (not the crash): min (rho - rho0)/rho0 below
 the photosphere -0.28 at (-42.42, -82.73), z = -9 km, |B| 1.4 G (thermal,
 not a tube); max |B| above the photosphere 46 G at (-36.33, -0.70), 54 km:
 the old 136 G L3 tube, now through the photosphere.
+
+### 2026-11-29: casc047_l4rel2 (glm_cfl_cap = 2.0): FINISHED
+
+From l4rel's restart (t = 3400 s after the release) to t = 10800 s (3 h),
+7100 steps, no crash; export written (casc047_l4rel2/state_export_*). The
+GLM fix holds: the old crash column carries the strongest field in the
+TR for the whole run, with v_A far above the old limit.
+
+- The old crash column (-21.56, 130.78) is a growing vertical flux
+  concentration: B_r at -1.47 Mm -43 -> -93 -> -155 G, at the photosphere
+  -17 -> -50 -> -91 G, at 2 Mm -3.6 -> -22 -> -48 G (steps 634200, 637400,
+  641200); the profile falls smoothly with height (an expanding,
+  mostly vertical tube, B_h/B_r ~0.4, beta 3e-4 at 1.6 Mm), no grid-scale
+  pattern. The chromosphere there is extended (6500 K up to 1.6 Mm, TR ~2.2
+  Mm). max v_A (there, 2.5-3 Mm): 120 -> 1600 km/s, still rising ~linearly.
+  B at -1.5 Mm is still below equipartition (~600 G for 1 km/s), so it can
+  grow further.
+- The old L3 tube (-36.33, -0.70) at the photosphere: 41 -> 122 G.
+- dt 1.21 -> 0.75 s over the last ~1.5 h: the horizontal fast speed over
+  the concentration (2 v_A/dx_h with v_A 1600 km/s, dx_h 5.7 Mm gives ~0.9
+  s at cfl 0.5). Not an instability: a cost that grows with the field.
+  The GLM cap binds strongly there (c_h <= 2 dr/dt ~160 km/s vs c_s + v_A
+  ~1600 km/s): cleaning ~10x slower in that column. Global rms(div B dx)/
+  rms|B| unchanged (9.2e-4 -> 9.0e-4, dominated by the deep CZ); local div
+  B in the TR not measured yet.
+- Global near-surface field still building (rms over the sphere): B_h at
+  -1.47 Mm 10.5 -> 23 G, B_r at the photosphere 0.75 -> 1.8 G, B at 1.8
+  Mm 0.1 -> 1.0 G. The L3 top had k = 2 against a wall; L4 runs k = 1
+  without one, so a new near-surface balance is forming (expected).
+- min (rho - rho0)/rho0 below the photosphere -0.27 -> -0.34, levelling,
+  at z = -9 km in places with |B| ~1-10 G (thermal, the top cell).
+- L_top 0.994 -> 1.010. Corona still cooling slowly (rms T at 5.4 Mm 0.29
+  -> 0.22 MK).
+
+Open: (1) dt keeps falling as flux concentrates (single-cell concentrations
+at 5.7 Mm; v_A in the TR over them); (2) local div B where the GLM cap
+binds; (3) where the near-surface field saturates.
