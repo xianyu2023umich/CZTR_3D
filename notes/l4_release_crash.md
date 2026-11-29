@@ -1,0 +1,115 @@
+# L4 + atmosphere: why the coupled runs crash (casc047_l4*, 2026-11-28)
+
+Goal: the 0.47 deg cascade's L4 (CZ up to the photosphere, 196 cells) with
+the atmosphere on top (560 cells, join at cell 196), MHD, running stably.
+Every MHD attempt so far has died within ~20 min to ~1 h of model time.
+This file records what each attempt showed and what is known about the
+failure, so the fix is chosen from evidence.
+
+## 1. The attempts
+
+| run | start | died | where / how |
+|---|---|---|---|
+| l4atm2 | L4 conductor-top export + field-free atm | ~90 s, 138 steps | one column (44.3, -33.5): evacuated beta ~0.3 tube at the old conductor top; gas-only pressure match put a 4.5x lighter atmosphere on it; pulse rising ~15 km/s, Mach 2.5 at 1 Mm, rho = 0 |
+| l4atm3 | + import_mirror_b (field continued into the atm) | (abandoned: user rejected the mirror) | |
+| l4atm4 | l4top export (surface field cleared by turb_top_km) + field-free atm, k = 1 | t = 1112 s | NaN column (-35.86, 1.64) top to bottom within 8 steps, 2 cells from the 177 G vertical tube, in a grid-scale mixed-polarity cluster (B_r +92, -44, +54, -177, +88 G); before that a Mach-9 cool (4400 K) jet to 2.9 Mm over the ~190 G spot at (-44.77, 117.89); TR_max 2 -> 9.9 Mm; v_A 0.3 -> 200 km/s |
+| l4atm5 | l4atm4 + PFSS of the photospheric B_r above the join | within several steps | (output not analysed) |
+| l4hd -> l4hdatm | hydro only, CZ frozen below cell 168 | fine | stage 1-2 of the staged start: steady layer, quiet HD atmosphere (TR 1.98-2.04 Mm, dt 1.3 s) for 2 h |
+| **l4rel** | l4hdatm's gas + casc047_l3's field in cells <= 168, B = 0 above | **t = 3810 s, step 634519** | see section 2 |
+
+Background facts (radial-cascade notes, l4hd analysis):
+- The L3 top (cell 168, -1.47 Mm): rms B_r 0.9 G, rms B_h 6.7 G, max |B_r|
+  136 G (5 cells > 50 G), beta ~5000. The strong spots are straight vertical
+  tubes; a conductor top keeps B_r = 0 only at the face.
+- The density pumping does not create B_r (it strips B_h); vertical flux
+  survives any k.
+- At 0.47 deg (5.7 Mm cells) the near-surface layer does not convect in a
+  resolved way: MLT carries the flux, the resolved flow there is the deep
+  cells' horizontal flow (~1 km/s).
+
+## 2. casc047_l4rel (job 3770986), what the output shows
+
+Output: output_stampede3/casc047_l4rel (log.txt, footpoints.txt, 16
+profiles; no shell dumps, no crash dump).
+
+Timeline (log.txt; t from the release):
+
+| t [s] | dt [s] | min rho1/rho0 (log, whole domain) | max v_A [km/s] | TR_min..max [Mm] | max v_h [km/s] |
+|---|---|---|---|---|---|
+| 0 | - | -0.018 | 1.1 | 1.98..2.04 | 8.2 (wind) |
+| 360 | 1.14 | -0.061 | 1.1 | 1.98..2.04 | 8.6 |
+| 720 | 1.29 | -0.114 | 1.1 | 1.98..2.11 | 9.0 |
+| 1100 | 1.33 | -0.152 | 1.8 | 2.04 | 9.3 |
+| 1480 | 1.31 | -0.182 | 8.0 | 2.04 | 9.7 |
+| 1860 | 1.29 | -0.207 | 35 | 1.98..2.24 | 12.6 |
+| 2240 | 1.27 | -0.230 | 51 | 1.91..2.39 | 13.7 |
+| 2620 | 1.25 | -0.253 | 69 | 1.91..2.47 | 14.9 |
+| 3000 | 1.25 | -0.272 | 93 | 1.91..2.72 | 17.8 |
+| 3370 | 1.22 | -0.288 | 117 | 1.85..2.91 | 20.4 |
+| 3780 | 1.22 | -0.302 | 160 | 1.85..3.24 | 26.1 |
+| 3810 | 0.016 | -1.000 | 7.7e17 | 1.52..3.24 | NaN/Inf |
+
+- The blow-up is SUDDEN: step 634500 looks like the steps before it
+  (dt 1.215 s, nothing abnormal in the log or dt limits); 19 steps later
+  dt = 0.016 s, L = +-Inf, max |B| 3e11 G, min rho1/rho0 = -1.
+- Before it, three things grow steadily for the whole hour, none of them
+  saturating: max v_A (1 -> 160 km/s, from ~20 min on), min rho1/rho0
+  (log.txt, place unknown; -0.02 -> -0.30, from the start),
+  TR_max (2.0 -> 3.2 Mm, from ~30 min on).
+- The field reaches the atmosphere within 30 min (profiles, rms over the
+  sphere): at 1 h rms B_r 0.8 G at the photosphere, 0.5 G at 0.4 Mm, 0.16
+  G at the TR base; B_h smaller than B_r above -0.5 Mm (vertical flux).
+  The layer took the CZ's horizontal flow within ~30 min (rms v_h at cell
+  196: 0.17 -> 0.43 -> 0.72 km/s).
+- footpoints.txt: active places in the last half hour: (-11.02, -67.27)
+  with downflows to -18 km/s at 2.2-2.9 Mm and Mach 1.5 at 1.3-1.6 Mm
+  (6000-7000 K); (-22.2, 130.5) with Mach 1.7 at 1.4-1.7 Mm; (-44.3,
+  117.4), the l4atm4 jet site (-44.77, 117.89), with the strongest
+  downflow in the last steps; lowest 1 Mm pressure at (-21.79, 132.32),
+  0.77 of the mean.
+- The max |v_h| growth at the outer boundary is the Coriolis force on the
+  wind (l4hdatm already; 2 Omega v_r), not part of the crash.
+- dt is set by the wave cap / CFL in the TR (cells 238-257) the whole time;
+  the horizontal fast speed there is 75-100 km/s at the end. No dt warning
+  before the blow-up.
+
+Not known: WHERE the blow-up happened and WHICH operator ran away. The run
+wrote no crash dump, and nothing in the logs names the cell.
+
+## 3. Hypotheses (to be tested, not conclusions)
+
+H1. A vertical tube reaching low beta: the ~100 G spots at the photosphere
+    expand into the field-free, low-pressure chromosphere; the evacuation
+    (min rho1/rho0 -> -0.3, if it is there) and v_A -> 160 km/s are that tube. The same
+    site as l4atm4's jet (-44.3, 117.4) appears in footpoints.
+H2. Grid-scale mixed polarity: neighbouring cells of opposite B_r at the
+    photosphere (l4atm4's NaN site) give a strongly sheared low-beta field
+    in the chromosphere that the scheme cannot hold (one-cell current sheet).
+H3. An operator instability that needs only moderate field: field-aligned
+    conduction (cond_along_b, mc limiter) where B turns horizontal at low
+    beta; the radial implicit Alfven solve (si_alfven) at large v_A; GLM.
+    The suddenness (19 steps from normal to NaN) favours a numerical
+    instability over a physical evolution.
+
+## 4. Diagnostic plan
+
+1. LOCATE (runs/casc047_l4rel_dbg1.nml, code 2026-11-28): restart from the
+   last restart (t = 3600 s), every step logged; new out_dir/extremes.txt
+   gives each step the place (lat, lon, z, T, rho, |B|) of the min (rho -
+   rho0)/rho0 below the photosphere, max v_A (-2..20 Mm), max |B| above the
+   photosphere, max Mach (-2..20 Mm). 600 steps. The MLT memory is not in
+   the restart: if it blows up at about the same step and place, the cause
+   is deterministic.
+2. NAME THE OPERATOR: rerun from the same restart with a box around the
+   site (box_lat/lon_deg, box_radius_deg ~2, box_z_km -2000..10000) and
+   box_fine_from ~20 steps before the blow-up: per cell and step the change
+   of s1 and v_r by each operator (RK hydro + column solves, transport,
+   conduction, losses + heating, diffusion, rest).
+3. Then test the fix on the restart (one change at a time), e.g. depending
+   on what 2 shows: cond_along_b off / limiter, si_alfven off, the
+   Smagorinsky-type eta for grid-scale field, b_smooth_cells at the
+   photosphere, va_cap_horizontal + va_dt_target.
+
+## 5. Log of results
+
+(filled in as the runs come back)

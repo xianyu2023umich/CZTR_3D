@@ -405,6 +405,7 @@ contains
       call cz_log(iStep, t)
       call dt_report(iStep)
       if (use_atmosphere) call footpoint_report(iStep, t)
+      if (use_atmosphere .and. use_B) call extremes_report(iStep, t)
     end if
     if (prof_every > 0) then
       if (mod(iStep, prof_every) == 0) call cz_profile(iStep, t)
@@ -690,6 +691,75 @@ contains
         gp/max(psum/max(pn, 1.0_dp), tiny(1.0_dp)), lp, gv/1.0e5_dp, lv, gm, lm
     flush(u)
   end subroutine footpoint_report
+
+  ! Extremes monitor (use_atmosphere and use_B, every log line):
+  ! out_dir/extremes.txt with, over all cells, the lowest (rho - rho0)/rho0
+  ! below the photosphere (an evacuating tube), the largest Alfven speed (-2 < z < 20 Mm) and
+  ! the largest |B| above it, and the largest Mach number at z < 20 Mm (not
+  ! the outer wind), each with its place: global latitude, longitude, z [km],
+  ! T, rho, |B| (to find where a run is going wrong; 2026-11-28, casc047_l4rel)
+  subroutine extremes_report(iStep, t)
+    integer, intent(in) :: iStep
+    real(dp), intent(in) :: t
+    integer, parameter :: nq = 4, nl = 6
+    integer, save :: u = 0
+    real(dp) :: out(n_field), rho, cs, zk, x(3), e(3,3), b2, va, q(nq), best(nq), gbest(nq), loc(nl, nq), here(nl), h
+    integer :: jb, ib, i, j, k, n, l
+    best = -huge(1.0_dp);  loc = 0.0_dp
+    do jb = 1, nBlock
+      ib = iBlockList_I(jb)
+      call cz_bind(ib)
+      do i = 1, nb(1)
+        zk = z_c(i)/1.0e5_dp
+        do k = 1, nb(3)
+          do j = 1, nb(2)
+            rho = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib)
+            b2 = sum(State_GVB(i, j, k, br_:bp_, ib)**2)
+            va = sqrt(b2/(4.0_dp*pi*max(rho, tiny(1.0_dp))))
+            q = -huge(1.0_dp)
+            if (zk < 0.0_dp) q(1) = -(rho - rho0(i))/rho0(i)          ! (maximised: the lowest)
+            if (zk < 2.0e4_dp .and. zk > -2000.0_dp) q(2) = va
+            if (zk > 0.0_dp) q(3) = sqrt(b2)
+            if (zk < 2.0e4_dp .and. zk > -2000.0_dp) then
+              call eos_eval(tab, rho, s0(i) + State_GVB(i, j, k, s1_, ib), out)
+              cs = sqrt(out(F_GAMMA1)*exp(out(F_LNP))/rho)
+              q(4) = norm2(State_GVB(i, j, k, vr_:vp_, ib))/cs
+            end if
+            if (all(q <= best)) cycle
+            call eos_eval(tab, rho, s0(i) + State_GVB(i, j, k, s1_, ib), out)
+            e = sph_basis(Metric_DB(2, ib)%X_I(j), Metric_DB(3, ib)%X_I(k))
+            x = e(:, 1)
+            if (Key_IB(KP, ib) == 2) x = yy_cart(x)
+            here = [asin(max(-1.0_dp, min(1.0_dp, x(3))))*180.0_dp/pi, atan2(x(2), x(1))*180.0_dp/pi, zk, &
+                exp(out(F_LNT)), rho, sqrt(b2)]
+            do n = 1, nq
+              if (q(n) > best(n)) then
+                best(n) = q(n);  loc(:, n) = here
+              end if
+            end do
+          end do
+        end do
+      end do
+    end do
+    call cz_unbind()
+    do n = 1, nq
+      gbest(n) = arbor_max(best(n))
+      if (best(n) /= gbest(n)) loc(:, n) = 0.0_dp
+      h = arbor_sum(merge(1.0_dp, 0.0_dp, best(n) == gbest(n)))
+      do l = 1, nl
+        loc(l, n) = arbor_sum(loc(l, n))/max(h, 1.0_dp)
+      end do
+    end do
+    if (.not. is_root) return
+    if (u == 0) then
+      open(newunit=u, file=trim(out_dir)//'/extremes.txt', status='unknown', position='append', action='write')
+      write(u, '(A)') '# step  t[s] | min (rho-rho0)/rho0 at z < 0 | max v_A [km/s] at -2 < z < 20 Mm | max |B| [G] at z > 0 |' // &
+          ' max Mach at -2 < z < 20 Mm; each followed by lat, lon, z[km], T[K], rho[g/cm3], |B|[G] of its cell'
+    end if
+    write(u, '(I9,ES15.7,4(" |",ES11.3,2F8.2,F10.1,3ES10.2))') iStep, t, &
+        -gbest(1), loc(:, 1), gbest(2)/1.0e5_dp, loc(:, 2), gbest(3), loc(:, 3), gbest(4), loc(:, 4)
+    flush(u)
+  end subroutine extremes_report
 
   subroutine box_write(iStep, t)
     use cztr3d_atm_mod, only: Qloss_B, Qheat_B
