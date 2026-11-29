@@ -1357,15 +1357,21 @@ contains
     integer, parameter :: o = 8
     character(len=300) :: name
     real(dp), allocatable :: P_GVB(:,:,:,:,:)
-    real(dp) :: out(n_field), rhop, e(3,3), vc(3), bc(3)
+    real(dp) :: out(n_field), rhop, e(3,3), vc(3), bc(3), b2, p, dxm
+    logical :: keep(nBlock)
     integer :: jb, ib, i, j, k, n, q
-    n = merge(12, 9, use_B)
+    ! use_B: also div B dx_min/|B| (relative; |B| >= 1e-3 G), beta, v_A
+    ! [km/s] and psi
+    n = merge(16, 9, use_B)
     allocate(P_GVB(1-ng:nb(1)+ng, 1-ng:nb(2)+ng, 1-ng:nb(3)+ng, o + n, nBlockMax))
     P_GVB = 0.0_dp
     q = merge(3, 0, use_B)                                ! the scalars after the field
+    if (use_B) call arbor_fill_ghosts(State_GVB, n_ghost=2, faces_only=.true.)   ! (div B)
     do jb = 1, nBlock
       ib = iBlockList_I(jb)
       call cz_bind(ib)
+      keep(jb) = z_c(nb(1)) >= plot_z_km(1)*1.0e5_dp .and. z_c(1) <= plot_z_km(2)*1.0e5_dp
+      if (use_B) call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C)
       do k = 1, nb(3)
         do j = 1, nb(2)
           e = sph_basis(Metric_DB(2, ib)%X_I(j), Metric_DB(3, ib)%X_I(k))
@@ -1382,10 +1388,19 @@ contains
             end if
             rhop = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib)
             call eos_eval(tab, rhop, s0(i) + State_GVB(i, j, k, s1_, ib), out)
+            p = exp(out(F_LNP))
             P_GVB(i, j, k, o+q+6, ib) = exp(out(F_LNT)) - T0(i)
             P_GVB(i, j, k, o+q+7, ib) = rhop
             P_GVB(i, j, k, o+q+8, ib) = exp(out(F_LNT))
-            P_GVB(i, j, k, o+q+9, ib) = norm2(State_GVB(i, j, k, vr_:vp_, ib))/sqrt(out(F_GAMMA1)*exp(out(F_LNP))/rhop)
+            P_GVB(i, j, k, o+q+9, ib) = norm2(State_GVB(i, j, k, vr_:vp_, ib))/sqrt(out(F_GAMMA1)*p/rhop)
+            if (use_B) then
+              b2 = sum(State_GVB(i, j, k, br_:bp_, ib)**2)
+              dxm = min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k))
+              P_GVB(i, j, k, o+13, ib) = divB_C(i, j, k)*dxm/max(sqrt(b2), 1.0e-3_dp)
+              P_GVB(i, j, k, o+14, ib) = 8.0_dp*pi*p/max(b2, 1.0e-30_dp)
+              P_GVB(i, j, k, o+15, ib) = sqrt(b2/(4.0_dp*pi*rhop))/1.0e5_dp
+              P_GVB(i, j, k, o+16, ib) = State_GVB(i, j, k, psi_, ib)
+            end if
           end do
         end do
       end do
@@ -1393,11 +1408,12 @@ contains
     call cz_unbind()
     write(name, '(A,A,I8.8,A)') trim(out_dir), '/plot_', iStep, '.plt'
     if (use_B) then
-      call arbor_plot_tecplot(dom, name, P_GVB, iVarMin=o+1, iVarMax=o+n, names=['rho1', 'vx  ', 'vy  ', 'vz  ', &
-          's1  ', 'Bx  ', 'By  ', 'Bz  ', 'T1  ', 'rho ', 'T   ', 'Mach'], t=t, title='cztr3d')
+      call arbor_plot_tecplot(dom, name, P_GVB, iVarMin=o+1, iVarMax=o+n, names=['rho1   ', 'vx     ', 'vy     ', &
+          'vz     ', 's1     ', 'Bx     ', 'By     ', 'Bz     ', 'T1     ', 'rho    ', 'T      ', 'Mach   ', &
+          'divBrel', 'beta   ', 'vA     ', 'psi    '], t=t, title='cztr3d', keep=keep)
     else
       call arbor_plot_tecplot(dom, name, P_GVB, iVarMin=o+1, iVarMax=o+n, names=['rho1', 'vx  ', 'vy  ', 'vz  ', &
-          's1  ', 'T1  ', 'rho ', 'T   ', 'Mach'], t=t, title='cztr3d')
+          's1  ', 'T1  ', 'rho ', 'T   ', 'Mach'], t=t, title='cztr3d', keep=keep)
     end if
   end subroutine cz_write_plot
 
