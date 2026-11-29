@@ -2090,6 +2090,7 @@ contains
             ch = csl + sqrt(f*b2/(four_pi*rp))
             s_inv = 1.0_dp/drdxi_c(i) + 1.0_dp/(r_c(i)*dth(j)) + 1.0_dp/(r_c(i)*sn_t(j)*dph(k))
             ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*(tsc(i)*dt_now))), ch, glmc)
+            if (glm_cfl_cap > 0.0_dp .and. dt_now > 0.0_dp) ch = min(ch, glm_cfl_cap/(s_inv*(tsc(i)*dt_now)))
             R_CV(i, j, k, psi_) = -ch**2*divB_C(i, j, k)
           end do
         end do
@@ -2218,6 +2219,7 @@ contains
         + 1.0_dp/(r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k))
     dti = tsc(i)*dt_now
     ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*dti)), ch, glm_cfl .and. dt_now > 0.0_dp)
+    if (glm_cfl_cap > 0.0_dp .and. dt_now > 0.0_dp) ch = min(ch, glm_cfl_cap/(s_inv*dti))
   end function ch_cell
 
   ! The bound block's step factors (local time stepping) with those of the

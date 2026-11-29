@@ -125,4 +125,47 @@ H3. An operator instability that needs only moderate field: field-aligned
 
 ## 5. Log of results
 
-(filled in as the runs come back)
+### 2026-11-29: casc047_l4rel_dbg1 (replay from t = 3600 s): CAUSE FOUND
+
+Blew up at step 634516 (l4rel: 634519), same column (-21.56, 130.78):
+deterministic. extremes.txt + box (output_stampede3/casc047_l4rel_dbg1):
+
+- For ~330 steps max v_A sits in this column at 3 Mm and grows slowly (120
+  -> 161 km/s; |B| 3.1 -> 4.0 G, rho 5e-15 slowly falling): field arriving
+  in a low-density TR. Nothing else abnormal; the crash column itself is
+  quiet up to the end (|v| ~2 km/s, Mach 0.25, beta ~0.12).
+- From step 634509 a RADIAL GRID-SCALE MODE IN B_r ONLY, in cells 243-256
+  (z 1.48-2.25 Mm, T 2.5e4-1.1e5 K: the TRAC-broadened TR): B_r with a
+  ~3-cell period (e.g. step 634512: -5.8, -5.3, -3.6, -5.8, -6.4, -2.3,
+  -5.6, -6.6, -2.7 G; 634514: sign flips, -16 .. +7 G), B_h smooth and
+  unchanged (~1.8 G), rho unchanged; amplitude ~2x per step, then x10 per
+  step (|B| 6 -> 17 -> 135-235 G -> 1e9 G, 634513-634516); v_h follows
+  (Lorentz force of the oscillating B_r).
+- B_r alone with a radial pattern = a growing div B: only the GLM terms
+  change B_r with a radial derivative (dB_r/dt = -dpsi/dr).
+- The radial GLM Courant number c_h dt/dr (c_h = c_s0/xi + v_A, 'fast';
+  dt 1.216 s; dr 45-70 km) in this column: 2.50 (step 634400), 2.68
+  (634480), 2.74 (634505), 3.04 (634509), 3.51 (634512). The 4-stage RK
+  (U(k) = U(0) + dt R/(5-k): the RK4 polynomial for linear problems) is
+  stable for an explicit centred wave up to 2 sqrt 2 = 2.83. The crossing
+  coincides with the mode's onset.
+- Why nothing stopped it: in the si_radial range the time step leaves out
+  the radial wave speeds; with si_alfven also the radial Alfven speed; the
+  wave cap uses c_s only (wave_cfl_cs_only). The GLM wave is explicit and
+  in none of these. dt stayed at 1.2 s (set by c_s in the TR) while v_A in
+  the TR grew with the arriving field and the falling density.
+- H3 confirmed (GLM), H1 is the trigger (vertical field reaching a low-beta
+  TR), H2 not involved here. l4atm4 (v_A to 200 km/s at dt ~1 s) very
+  likely died the same way (not verified).
+
+Fix (code 2026-11-29): glm_cfl_cap (real, 0 = off): c_h <= glm_cfl_cap/
+(sum_d 1/dx_d dt_cell) in the psi source and the psi damping. c_h is a free
+parameter of the cleaning, so capping it only slows the cleaning where it
+binds; dt unchanged. Off: l4tt, l4satt, hdr bit-identical. Test run:
+runs/casc047_l4rel2.nml (glm_cfl_cap = 2.0, from l4rel's last restart to
+the original t_end).
+
+Other observations from dbg1 (not the crash): min (rho - rho0)/rho0 below
+the photosphere -0.28 at (-42.42, -82.73), z = -9 km, |B| 1.4 G (thermal,
+not a tube); max |B| above the photosphere 46 G at (-36.33, -0.70), 54 km:
+the old 136 G L3 tube, now through the photosphere.
