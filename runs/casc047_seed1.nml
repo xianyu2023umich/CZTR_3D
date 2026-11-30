@@ -1,0 +1,53 @@
+! casc047_l4rel's start with the potential field continued from the L3 top
+! (2026-11-30): gas from casc047_l4hdatm's export (hydro atmosphere on the
+! relaxed L4 layer), field from casc047_l3's export in cells <= 168, and
+! ABOVE cell 168 the PFSS field of cell 168's B_r (new b_seed_cell = 168;
+! source surface 2.5 R_sun) instead of B = 0. Cell 168 (-1.5 Mm) has beta
+! ~3000 even at its strongest spot (136 G), so the base's defects (B_h jump =
+! current sheet, unfitted B_r = div B) sit in gas that absorbs them; above it
+! the field is force-free through the photosphere and the corona, and the
+! relaxed hydro atmosphere needs no adjustment for it (unlike l4atm2/l4atm5,
+! whose PFSS base was the photosphere). GLM as casc047_l4rel3 (Courant cap 2,
+! damping by the largest cell size).
+! - Tests: pfss_check from bases 196/168/140 reproduces the analytic dipole
+!   to 7e-8; defaults bit-identical (l4tt, l4satt). The 1.875 deg stand-ins
+!   cannot test this: their L3 field is toroidal (B_r ~1e-5 G at cell 168).
+! THIS RUN: 30 min of model time, NO Alfven cap (does the seeded start
+! survive by itself?). Plots (-2..10 Mm) every 15 min; restarts every 10 min.
+! Expect dt well below l4rel's (v_A of the filled corona). Watch log.txt (dt,
+! max v_A, min rho1/rho0, TR), extremes.txt, divb.txt.
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 03:00:00 tools/job.stampede3 runs/casc047_seed1.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
+  import_b_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3', import_b_cells = 168
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_seed1'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., freeze_side = 'none', atm_match_base = .false.
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  glm_cfl_cap = 2.0, glm_damp_dx = 'max', alpha_glm = 6.0
+  use_B = .true., b_seed = 'pfss', b_seed_cell = 168, b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., wave_cfl_cs_only = .true.
+  b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.52754e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 900.0, restart_dt = 600.0
+  dump_shells = 168, 169, 182, 196, 197, 210, 225, 350
+  wall_time_margin = 900.0
+  plot_z_km = -2000.0, 10000.0
+  export_state = .false.
+/

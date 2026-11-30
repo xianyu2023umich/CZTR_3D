@@ -261,8 +261,9 @@ contains
     call arbor_print(msg)
   end subroutine cz_field_from_hydro
 
-  ! b_seed = 'pfss': the field above the join (cells > k_join) replaced by the
-  ! PFSS field of the join cell's B_r (pfss_mod; R0 = that cell's centre, the
+  ! b_seed = 'pfss': the field above the join (cells > k_join; or above
+  ! b_seed_cell > 0, the top cell of a radial block below it) replaced by the
+  ! PFSS field of that cell's B_r (pfss_mod; R0 = that cell's centre, the
   ! source surface at b_seed_rss_rsun, radial above it). The coefficients
   ! come from a midpoint quadrature over the join shell (solid-angle weights,
   ! 1/2 where both Yin-Yang cores cover a point, as dump_shells_write), refined
@@ -277,7 +278,7 @@ contains
         fr(:,:), gh(:,:), frs(:), ghs(:), cmp(:), smp(:), Bsave(:,:,:,:), phi_B(:,:,:,:)
     real(dp) :: R0, rss, dth, x(3), e(3,3), eth(3), eph(3), bg(3), ct, st, ph, w, b, syn, a, &
         st_(5), br, bt, bp, x0, err(3), wt, t0
-    integer :: lmx, lcut, it, jb, ib, i, j, k, l, m, k_ss
+    integer :: lmx, lcut, it, jb, ib, i, j, k, l, m, k_ss, kb
     logical :: want_phi
     character(len=200) :: msg
     if (pfss_check) then
@@ -291,7 +292,8 @@ contains
     end if
     call cz_unbind()
     t0 = arbor_wtime()
-    R0 = r_c(k_join)                       ! (unbound view: the global grid)
+    kb = merge(b_seed_cell, k_join, b_seed_cell > 0)   ! the base cell (b_seed_cell: deeper than the join)
+    R0 = r_c(kb)                           ! (unbound view: the global grid)
     rss = b_seed_rss_rsun*Rsun
     k_ss = 0
     if (b_seed == 'dpf') then                          ! the source surface at the nearest radial-block face
@@ -321,7 +323,7 @@ contains
       st_ = 0.0_dp                          ! sum w, sum w B, sum w B^2, sum w res^2, max |res|
       do jb = 1, nBlock
         ib = iBlockList_I(jb)
-        if (Key_IB(KI+1, ib)*nb(1) + nb(1) /= k_join) cycle
+        if (Key_IB(KI+1, ib)*nb(1) + nb(1) /= kb) cycle
         do k = 1, nb(3)
           do j = 1, nb(2)
             w = shell_weight(ib, j, k)
@@ -372,7 +374,7 @@ contains
     do jb = 1, nBlock
       ib = iBlockList_I(jb)
       call cz_bind(ib)
-      if (r_off + nb(1) < k_join .or. (r_off + nb(1) == k_join .and. .not. want_phi)) cycle
+      if (r_off + nb(1) < kb .or. (r_off + nb(1) == kb .and. .not. want_phi)) cycle
       x0 = R0/min(r_f(0), rss)
       lcut = lmx
       if (x0 < 1.0_dp - 1.0e-12_dp) lcut = min(lmx, max(1, ceiling(log(1.0e-10_dp)/log(x0))))
@@ -406,7 +408,7 @@ contains
             if (want_phi) then                         ! the potential: Phi = -r sum gh_l S_l
               phi_B(i, j, k, ib) = 0.0_dp
               if (r_c(i) <= rss) phi_B(i, j, k, ib) = -r_c(i)*sum(gh(0:lcut, i)*Sl(0:lcut))
-              if (r_off + i <= k_join) cycle           ! (the CZ cells: Phi only)
+              if (r_off + i <= kb) cycle               ! (the CZ cells: Phi only)
             end if
             if (r_c(i) <= rss) then
               br = sum(fr(0:lcut, i)*Sl(0:lcut))
@@ -437,7 +439,7 @@ contains
           sqrt(err(1)/max(err(2), tiny(1.0_dp))), ', max ', err(3)/b_seed_G, ' b_seed_G'
       call arbor_print(msg)
     end if
-    write(msg, '(A,ES10.3,A,F8.2,A)') '  pfss: field above the join set (source surface ', rss/Rsun, ' R_sun), ', &
+    write(msg, '(A,ES10.3,A,F8.2,A)') '  pfss: field above the base cell set (source surface ', rss/Rsun, ' R_sun), ', &
         arbor_wtime() - t0, ' s'
     call arbor_print(msg)
     if (dpf_check) call dpf_check_run(phi_B, rss)
