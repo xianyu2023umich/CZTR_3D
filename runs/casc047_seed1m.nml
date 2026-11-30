@@ -12,8 +12,7 @@
 ! THIS RUN: seed1's start and settings + the mask, 700 s (= seed1's plot
 ! time), no intermediate restarts (slow scratch I/O), one plot at the end:
 ! compare its edge B_r pile-up and Yin-Yang overlap mismatch with seed1's
-! plot_00632199.plt. Stripe the output directory first:
-!   mkdir -p $SCRATCH/CZTR_3D_out/casc047_seed1m && lfs setstripe -c 16 $SCRATCH/CZTR_3D_out/casc047_seed1m
+! plot_00632199.plt. (Stampede3's scratch is not Lustre: no lfs striping.)
 !   sbatch -p spr -N 6 --ntasks-per-node 96 -t 02:00:00 tools/job.stampede3 runs/casc047_seed1m.nml
 &cz3d
   import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
