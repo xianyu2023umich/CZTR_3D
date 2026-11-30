@@ -52,6 +52,19 @@ contains
     glm_cfl = glm_ch == 'cfl'
     glm_capm = glm_ch == 'cap'
     glm_dmax = glm_damp_dx == 'max'
+    if (glm_yy_mask > 0) then                     ! the patch's angular range (faces; the same for Yin and Yang)
+      yy_lim = [huge(1.0_dp), -huge(1.0_dp), huge(1.0_dp), -huge(1.0_dp)]
+      do i = 1, nBlock
+        associate (mt => Metric_DB(2, iBlockList_I(i)), mp => Metric_DB(3, iBlockList_I(i)))
+          yy_lim(1) = min(yy_lim(1), mt%X_I(1) - 0.5_dp*mt%Dx_I(1))
+          yy_lim(2) = max(yy_lim(2), mt%X_I(nb(2)) + 0.5_dp*mt%Dx_I(nb(2)))
+          yy_lim(3) = min(yy_lim(3), mp%X_I(1) - 0.5_dp*mp%Dx_I(1))
+          yy_lim(4) = max(yy_lim(4), mp%X_I(nb(3)) + 0.5_dp*mp%Dx_I(nb(3)))
+        end associate
+      end do
+      yy_lim(1) = arbor_min(yy_lim(1));  yy_lim(2) = arbor_max(yy_lim(2))
+      yy_lim(3) = arbor_min(yy_lim(3));  yy_lim(4) = arbor_max(yy_lim(4))
+    end if
     grey_i0_g = 1                                 ! first cell of the implicit grey solve (whole column)
     if (grey_top_km > 0.0_dp) then
       ! (a deep top, the cascade: no cell within grey_top_km of the photosphere;

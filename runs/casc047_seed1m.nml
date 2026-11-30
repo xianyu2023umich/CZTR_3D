@@ -1,0 +1,51 @@
+! casc047_seed1 with the GLM source switched off next to the Yin-Yang patch
+! edges (glm_yy_mask = 2, new; 2026-11-30). seed1's plots showed B_r piling up
+! at each patch's own edge (rms B_r 2-3x the interior within ~2 cells of the
+! edges near the surface after 700 s; L3's field had 1.8x at -3 Mm), the two
+! patches' B uncorrelated in the overlap even at the edge (v, s1 tied there).
+! Cause (1.875 deg toroidal-field stand-in): the edge cells' div B reads
+! ghosts interpolated from the other patch, not divergence-free on this
+! patch's stencil; GLM answered it every step with -grad psi, a curl-free
+! field accumulating at the edges. With the source off in the 2 edge cells
+! the spurious edge B_r fell to the GLM-off level (13x lower); interior
+! unchanged; defaults bit-identical (l4tt, l4satt).
+! THIS RUN: seed1's start and settings + the mask, 700 s (= seed1's plot
+! time), no intermediate restarts (slow scratch I/O), one plot at the end:
+! compare its edge B_r pile-up and Yin-Yang overlap mismatch with seed1's
+! plot_00632199.plt. Stripe the output directory first:
+!   mkdir -p $SCRATCH/CZTR_3D_out/casc047_seed1m && lfs setstripe -c 16 $SCRATCH/CZTR_3D_out/casc047_seed1m
+!   sbatch -p spr -N 6 --ntasks-per-node 96 -t 02:00:00 tools/job.stampede3 runs/casc047_seed1m.nml
+&cz3d
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
+  import_b_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3', import_b_cells = 168
+  grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
+  table_file = 'data/eos_table_wind.bin'
+  out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_seed1m'
+  wall_top = 'outflow'
+  top_energy = 'eddington', grey_tau_above = 0.01, grey_top_km = 1000.0
+  use_convection = .true., mlt_switch = .true., mlt_R0 = 1.0, mlt_p = 4.0
+  turb_c_eta = 1.0, turb_c_nu = 1.0, turb_gamma_form = 'density', turb_gamma_k = 1.0, turb_top_km = 500.0
+  rsst_depth_km = 500.0, rsst_q = -0.5, rsst_form = 'hotta2012'
+  diffusion_heating = .true.
+  diff_top_km = 500.0, diff_top_above_km = 50.0
+  ds1_random = 0.0
+  yy_margin = 0, n_theta = 48, n_phi = 144, nb_theta = 8, nb_phi = 24, refine_h = 2, nb_r = 28
+  use_atmosphere = .true., freeze_side = 'none', atm_match_base = .false.
+  rho_floor = 1.0e-24
+  H_ext = 5.0e-7, lambda_ext_rsun = 0.7, H_c = 3.0e-5, lambda_c_km = 4.0e4
+  H_B = 0.0
+  cond_r_rsun = 5.0, alpha_cl = 1.05
+  glm_cfl_cap = 2.0, glm_yy_mask = 2, glm_damp_dx = 'max', alpha_glm = 6.0
+  use_B = .true., b_seed = 'pfss', b_seed_cell = 168, b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., wave_cfl_cs_only = .true.
+  b_diff_form = 'resistive', b_eta_dr = 1.0
+  omega_rot = 2.6e-6, lz_correct_steps = 20
+  dt1 = 0.0, mr_levels = 0
+  si_radial = .true., wave_cfl_max = 1.0, trac_Tc = 5.0e5, trac_Tlow = 1.2e4
+  t_end = 6.52743e7, n_step_max = 100000000, dt_max = 20.0
+  n_log = 20, dt_prof = 0.0, prof_every = 200, plot_dt = 0.0, restart_dt = 0.0
+  dump_shells = 168, 169, 182, 196, 197, 210, 225, 350
+  wall_time_margin = 900.0
+  plot_at_end = .true., plot_z_km = -2000.0, 10000.0
+  export_state = .false.
+/

@@ -213,6 +213,7 @@ module cz3d_app_mod
   logical :: glm_cfl = .false.                    ! glm_ch == 'cfl' (a flag for the cell loops)
   logical :: glm_capm = .false.                   ! glm_ch == 'cap'
   logical :: glm_dmax = .false.                   ! glm_damp_dx == 'max'
+  real(dp) :: yy_lim(4) = 0.0_dp                  ! glm_yy_mask: the patch's theta, phi range (faces) [rad]
   ! derived's outputs (need: a sum of them) and cell sets
   integer, parameter :: D_P1 = 1, D_CS = 2, D_T = 4
   integer, parameter :: C_ALL = 1, C_FACES1 = 2, C_INTERIOR = 3, C_SHELL = 4
@@ -1998,7 +1999,7 @@ contains
     integer, intent(in) :: ib
     integer :: i, j, k
     real(dp) :: b(3), v(3), jj(3), ch, rho, rp, b2, vm, dxm, dxg, csl, cap, f, s_inv
-    logical :: capon, glmc, glmk
+    logical :: capon, glmc, glmk, yyedge
     integer :: i0, i1
     call tic(T_R_MCURL)
     ! J = curl B (B straight from the state: a contiguous section, no copy)
@@ -2063,9 +2064,14 @@ contains
     capon = va_dt_target > 0.0_dp
     glmc = glm_cfl .and. dt_now > 0.0_dp
     glmk = glm_capm .and. dt_now > 0.0_dp
-    associate (dth => Metric_DB(2, ib)%Dx_I, dph => Metric_DB(3, ib)%Dx_I)
+    associate (dth => Metric_DB(2, ib)%Dx_I, dph => Metric_DB(3, ib)%Dx_I, tht => Metric_DB(2, ib)%X_I, &
+        phc => Metric_DB(3, ib)%X_I)
       do k = 1, nb(3)
         do j = 1, nb(2)
+          ! glm_yy_mask: no psi source within glm_yy_mask cells of a patch edge
+          yyedge = glm_yy_mask > 0
+          if (yyedge) yyedge = min(tht(j) - yy_lim(1), yy_lim(2) - tht(j)) < glm_yy_mask*dth(j) &
+              .or. min(phc(k) - yy_lim(3), yy_lim(4) - phc(k)) < glm_yy_mask*dph(k)
           ! (each iteration writes only its own cell: no dependence between them)
 !GCC$ ivdep
 !DIR$ IVDEP
@@ -2095,7 +2101,7 @@ contains
             ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*(tsc(i)*dt_now))), ch, glmc)
             ch = merge(glm_cfl_cap/(s_inv*(tsc(i)*dt_now)), ch, glmk)
             if (glm_cfl_cap > 0.0_dp .and. dt_now > 0.0_dp) ch = min(ch, glm_cfl_cap/(s_inv*(tsc(i)*dt_now)))
-            R_CV(i, j, k, psi_) = -ch**2*divB_C(i, j, k)
+            R_CV(i, j, k, psi_) = merge(0.0_dp, -ch**2*divB_C(i, j, k), yyedge)
           end do
         end do
       end do
