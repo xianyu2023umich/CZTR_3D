@@ -1,20 +1,24 @@
-! casc047_seed2 continued with the Alfven cap (2026-12-01). seed2 (PFSS base
-! at cell 140) gave a realistic surface field after 1030 s (mean |B_r| 5.5 G,
-! rms 16 G, max 430 G at the photosphere; seed1 0.5 G rms) and a steady TR
-! (1.6-2.4 Mm), but dt 0.06 s: horizontal fast speed ~2e4 km/s in the low
-! corona above the strongest spot (300 G at 3.2 Mm, rho 1.6e-15, not
-! evacuated), 9800 s wall for 1030 s.
-! THIS RUN: from seed2's wall-time restart (t0+1028 s), same settings plus
-! va_dt_target = 1 s with va_cap_horizontal (as casc047_seed1cap: the
-! horizontal Alfven speed capped where it would push dt below 1 s; the seed
-! is force-free, so only the Alfvenic response of those few cells slows).
-! Expect dt ~1 s (15x seed2). Runs to the wall time (~3.5 h of model time);
-! restarts and plots (-2..10 Mm) at absolute multiples of 1 h (t0+1600 s,
-! +5200 s, ...) plus the restart at the wall-time stop. Watch log.txt: dt,
-! cap_frac, max v_A, min rho1/rho0, TR; extremes.txt (photospheric max |B|).
+! casc047_seed2 (PFSS base at cell 140) WITH the Alfven cap from the seed
+! (2026-12-01). seed2 without a cap: realistic surface field after 1030 s
+! (mean |B_r| 5.5 G, rms 16 G, max 430 G at the photosphere), steady TR, but
+! dt 0.06 s (horizontal fast ~2e4 km/s in the low corona above the strongest
+! spot: 300 G at 3.2 Mm, normal coronal rho). A first seed2cap restarted from
+! seed2's 1030 s state with the cap switched on crashed in ~80 steps (Mach
+! 2.4 -> 69, v_r 334 km/s at 1.1-1.6 Mm): the cap scales only J x B, and by
+! then the chromosphere/TR around the spot balanced pressure with the full
+! J x B; cutting it at once released that imbalance.
+! THIS RUN: the cap from step 1 (as Rempel's runs): above cell 140 the seed is
+! current-free at t = 0, so the cap changes nothing then, and the gas adjusts
+! to the capped force as currents develop. va_dt_target = 1 s with
+! va_cap_horizontal (cap = cfl dx_h/1 s - (c + |v|), >= 2 c_s; no effect in
+! the CZ). Runs to the wall time; restarts and plots (-2..10 Mm) at absolute
+! multiples of 1 h (t0+1600 s, +5200 s, ...) plus the wall-time restart.
+! Watch: dt (~1 s), cap_frac, max Mach / v_r at 1-2 Mm in the first minutes
+! (the crash site), min rho1/rho0, TR; shell dumps for the field by height.
 !   sbatch -p spr -N 6 --ntasks-per-node 96 -t 03:00:00 tools/job.stampede3 runs/casc047_seed2cap.nml
 &cz3d
-  restart_from = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_seed2/restart_00646685.rst'
+  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
+  import_b_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3', import_b_cells = 168
   grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
   table_file = 'data/eos_table_wind.bin'
   out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_seed2cap'
@@ -33,7 +37,7 @@
   H_B = 0.0
   cond_r_rsun = 5.0, alpha_cl = 1.05
   glm_cfl_cap = 2.0, glm_yy_mask = 2, glm_damp_dx = 'max', alpha_glm = 6.0
-  use_B = .true., b_bc_bottom = 'conductor', b_bc_top = 'radial'
+  use_B = .true., b_seed = 'pfss', b_seed_cell = 140, b_bc_bottom = 'conductor', b_bc_top = 'radial'
   cond_along_b = .true., cond_limiter = 'mc', cond_dB0_G = 10.0, si_alfven = .true., va_dt_target = 1.0, va_cap_horizontal = .true., wave_cfl_cs_only = .true.
   b_diff_form = 'resistive', b_eta_dr = 1.0
   omega_rot = 2.6e-6, lz_correct_steps = 20
