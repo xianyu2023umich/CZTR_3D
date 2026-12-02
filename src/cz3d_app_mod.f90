@@ -114,6 +114,7 @@ module cz3d_app_mod
       turbX3_B(:,:,:,:), turbK_B(:,:,:,:)
   logical :: turb_on = .false.
   real(dp), allocatable :: siSa_B(:,:,:,:)   ! si_alfven: S of v_theta, v_phi (the radial Alfven speed)
+  real(dp), allocatable :: siM_B(:,:,:,:)    ! va_boris: the cells' Boris inertia factor 1 + (v_A/c)^2 (the solves' density weight)
   integer :: si_i0 = 0, si_i1 = 0, si_kb0 = 0, si_kb1 = -1, si_ncol = 0
   logical :: si_cols = .false.                   ! the columns distributed (cz_columns_to_ranks)
   integer, allocatable :: si_cb(:,:)
@@ -255,6 +256,7 @@ module cz3d_app_mod
   ! the parent's routines the submodules call: public, so the compiler keeps
   ! their symbols (a private procedure inlined at all its calls in the parent
   ! is dropped, and the submodules' references fail to link)
+  public :: siM_B
   public :: tic, toc, cz_bind, cz_unbind, si_in, ddr_block, curl_block, div_block, lorentz_f, cell_cap, yy_core, angular_momentum
 
   interface
@@ -697,7 +699,14 @@ contains
           cs_G(i, j, k) = sqrt(q(i, ig)*e2(i)/rp(i))/xi(i)                         ! reduced (RSST)
         end do
         ! with B: the fast speed's bound c_red + v_A (v_A capped, see va_eff; va_cap the same arithmetic)
-        if (use_B) then
+        if (use_B .and. va_boris) then
+          ! va_boris: the fast speed sqrt(c_s^2 + v_A,B^2) (v_A,B: va_bor)
+          do i = i0, i1
+            cs_G(i, j, k) = sqrt(cs_G(i, j, k)**2 + va_bor(sum(State_GVB(i, j, k, br_:bp_, ib)**2), rp(i), cs_G(i, j, k), &
+                norm2(State_GVB(i, j, k, vr_:vp_, ib)), min(drc_r(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), &
+                r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k)), sw_r(i))**2)
+          end do
+        else if (use_B) then
 !GCC$ ivdep
 !DIR$ IVDEP
           do i = i0, i1
@@ -757,6 +766,24 @@ contains
           siS_B(i, j, k, ib) = max(0.0_dp, (cs_G(i, j, k)*dt/(si_cfl - cf))**2 - 0.25_dp*dr**2)
         end do
         if (.not. si_alfven) cycle
+        if (va_boris) then
+          ! va_boris: v_theta, v_phi with the same S as v_r (the fast speed of
+          ! the whole field: covers the radial operator's v_r-v_h coupling),
+          ! and the solves' density weight rho (1 + x), the Boris inertia
+          ! (boris_apply's x): then rho (1 + x) S = dt^2 (rho c_s^2 + B^2/4pi)
+          ! (with the CFL margin), the unscaled stiffness, on the faces
+          siSa_B(ilo:ihi, j, k, ib) = siS_B(ilo:ihi, j, k, ib)
+          siM_B(:, j, k, ib) = 1.0_dp
+          do i = ilo, ihi
+            rp = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib)
+            cf = sqrt(5.0_dp/3.0_dp*max(p0(i) + p1_G(i, j, k), 1.0e-30_dp)/rp)/xi(i)      ! (c_s, as boris_apply)
+            cf = merge(max(cfl*min(drc_r(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k)) &
+                /va_dt_target - (cf + norm2(State_GVB(i, j, k, vr_:vp_, ib))), max(1.0e5_dp, va_floor_cs*cf*sw_r(i))), &
+                va_max, va_dt_target > 0.0_dp)                                          ! (the cap)
+            if (cf > 0.0_dp) siM_B(i, j, k, ib) = 1.0_dp + sum(State_GVB(i, j, k, br_:bp_, ib)**2)/(four_pi*rp*cf**2)
+          end do
+          cycle
+        end if
 !GCC$ ivdep
 !DIR$ IVDEP
         do i = ilo, ihi
@@ -786,10 +813,11 @@ contains
   ! a row-sized group keeps the work arrays in cache (all nb(2) nb(3) columns
   ! at once streamed them from memory: CZTR_box, 2026-11-22); a column whose
   ! S is 0 everywhere keeps its X (the identity, not solved)
-  subroutine si_column_solve(X, SS, X2)
+  subroutine si_column_solve(X, SS, X2, MM)
     real(dp), intent(inout) :: X(:, :, :, :)
     real(dp), intent(in) :: SS(:, :, :, :)
     real(dp), intent(inout), optional :: X2(:, :, :, :)
+    real(dp), intent(in), optional :: MM(:, :, :, :)     ! (va_boris: the density weight's factor, siM_B)
     integer :: c, q, i, j, k, m, nk, n, g, ib, nj
     real(dp), allocatable :: a(:,:), b(:,:), cc(:,:), d(:,:), d2(:,:), wf(:,:), rp(:,:), sv(:,:), w(:), smax(:)
     real(dp), allocatable :: vol(:), afq(:), rdc(:)
@@ -818,6 +846,7 @@ contains
             g = si_i0 - 1 + n
             do j = 1, nj
               rp(j, n) = rho0(g) + rq(g)*State_GVB(i, j, k, rho1_, ib)
+              if (present(MM)) rp(j, n) = rp(j, n)*MM(i, j, k, ib)
               sv(j, n) = SS(i, j, k, ib)
               d(j, n) = X(i, j, k, ib)
             end do
@@ -1236,6 +1265,22 @@ contains
         ! wave speed leaves the CFL (with a field the radial Alfven speed stays,
         ! unless si_alfven); wave_cfl_max: a looser radial wave CFL there
         ! (wave_cfl_cs_only: with c_s alone)
+        if (use_B .and. va_boris) then
+          ! va_boris: the fast speed sqrt(c_s^2 + v_A,B^2); in the implicit
+          ! range no radial wave speed (si_alfven: every component implicit)
+          do i = 1, nb(1)
+            cs0v(i) = sqrt(q(i, 2)*e(i)/rp(i))/xi(i)
+            dxm = min(drc_r(i), r_c(i)*Metric_DB(2, iBlock)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, iBlock)%Dx_I(k))
+            vm = norm2(State_GVB(i, j, k, vr_:vp_, iBlock))
+            csv(i) = sqrt(cs0v(i)**2 + va_bor(sum(State_GVB(i, j, k, br_:bp_, iBlock)**2), rp(i), cs0v(i), vm, dxm, &
+                sw_r(i))**2)
+            cradv(i) = merge(0.0_dp, csv(i), insi(i) > 0.0_dp)
+            rr = r_c(i)
+            rcv(i) = (abs(State_GVB(i, j, k, vr_, iBlock)) + cradv(i))/drdxi_c(i) &
+                + (abs(State_GVB(i, j, k, vt_, iBlock)) + csv(i))/(rr*Metric_DB(2, iBlock)%Dx_I(j)) &
+                + (abs(State_GVB(i, j, k, vp_, iBlock)) + csv(i))/(rr*sth*Metric_DB(3, iBlock)%Dx_I(k))
+          end do
+        else
 !GCC$ ivdep
 !DIR$ IVDEP
         do i = 1, nb(1)
@@ -1256,6 +1301,7 @@ contains
               + (abs(State_GVB(i, j, k, vt_, iBlock)) + csv(i))/(rr*Metric_DB(2, iBlock)%Dx_I(j)) &
               + (abs(State_GVB(i, j, k, vp_, iBlock)) + csv(i))/(rr*sth*Metric_DB(3, iBlock)%Dx_I(k))
         end do
+        end if
         ! the maxima and the dt report's minima
         do i = 1, nb(1)
           cs = csv(i);  cs0 = cs0v(i);  crad = cradv(i);  rc = rcv(i);  rr = r_c(i)
@@ -1427,6 +1473,7 @@ contains
           call toc(T_R_SIC)
         end if
         call rhs(ib)
+        if (va_boris) call boris_apply(ib)
         call tic(T_R_UPD)
         if (allocated(fzb_B)) R_CV(:, :, :, br_:psi_) = 0.0_dp     ! (test_freeze_b)
         want_work = .false.
@@ -1480,9 +1527,14 @@ contains
       call tic(T_SI)
       if (si_radial) then
         call tic(T_S_SOL)
-        call si_column_solve(siR_B(:, :, :, vr_, :), siS_B)
-        if (si_alfven) then
-          call si_column_solve(siR_B(:, :, :, vt_, :), siSa_B, siR_B(:, :, :, vp_, :))   ! (the same matrix)
+        if (va_boris) then                               ! (one S and weight for all three)
+          call si_column_solve(siR_B(:, :, :, vr_, :), siS_B, siR_B(:, :, :, vt_, :), MM=siM_B)
+          call si_column_solve(siR_B(:, :, :, vp_, :), siS_B, MM=siM_B)
+        else
+          call si_column_solve(siR_B(:, :, :, vr_, :), siS_B)
+          if (si_alfven) then
+            call si_column_solve(siR_B(:, :, :, vt_, :), siSa_B, siR_B(:, :, :, vp_, :))   ! (the same matrix)
+          end if
         end if
         call toc(T_S_SOL)
         cdt = dt/real(5 - stage, dp)
@@ -2089,6 +2141,7 @@ contains
             csl = sqrt(5.0_dp/3.0_dp*max(p0(i) + p1_G(i, j, k), 1.0e-30_dp)/rp)/xi(i)
             cap = merge(max(cfl*dxm/va_dt_target - (csl + vm), max(1.0e5_dp, va_floor_cs*csl*sw_r(i))), va_max, capon)
             f = merge(1.0_dp/sqrt(1.0_dp + (b2/(four_pi*rp*cap**2))**2), 1.0_dp, cap > 0.0_dp)
+            if (va_boris) f = 1.0_dp                    ! (boris_apply instead)
             R_CV(i, j, k, vr_) = R_CV(i, j, k, vr_) + f*(jj(2)*b(3) - jj(3)*b(2))/(four_pi*rho)
             R_CV(i, j, k, vt_) = R_CV(i, j, k, vt_) + f*(jj(3)*b(1) - jj(1)*b(3))/(four_pi*rho)
             R_CV(i, j, k, vp_) = R_CV(i, j, k, vp_) + f*(jj(1)*b(2) - jj(2)*b(1))/(four_pi*rho)
@@ -2097,6 +2150,7 @@ contains
             cap = merge(max(cfl*dxg/va_dt_target - (csl + vm), max(1.0e5_dp, va_floor_cs*csl*sw_r(i))), va_max, capon)
             f = merge(1.0_dp/sqrt(1.0_dp + (b2/(four_pi*rp*cap**2))**2), 1.0_dp, cap > 0.0_dp)
             ch = csl + sqrt(f*b2/(four_pi*rp))
+            if (va_boris) ch = csl + sqrt(b2/(four_pi*rp)/(1.0_dp + merge(b2/(four_pi*rp*cap**2), 0.0_dp, cap > 0.0_dp)))
             s_inv = 1.0_dp/drdxi_c(i) + 1.0_dp/(r_c(i)*dth(j)) + 1.0_dp/(r_c(i)*sn_t(j)*dph(k))
             ch = merge(max(ch, glm_cfl_frac*cfl/(s_inv*(tsc(i)*dt_now))), ch, glmc)
             ch = merge(glm_cfl_cap/(s_inv*(tsc(i)*dt_now)), ch, glmk)
@@ -2238,6 +2292,9 @@ contains
     ch = cs0(i)/xi(i) + va_cap(sum(State_GVB(i, j, k, br_:bp_, ib)**2), rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib), &
         cs0(i)/xi(i), norm2(State_GVB(i, j, k, vr_:vp_, ib)), &
         min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k)), sw_r(i))
+    if (va_boris) ch = cs0(i)/xi(i) + va_bor(sum(State_GVB(i, j, k, br_:bp_, ib)**2), &
+        rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib), cs0(i)/xi(i), norm2(State_GVB(i, j, k, vr_:vp_, ib)), &
+        min(drdxi_c(i), r_c(i)*Metric_DB(2, ib)%Dx_I(j), r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k)), sw_r(i))
     ! ('cfl': branch-free, so the cell loops calling it vectorize)
     s_inv = 1.0_dp/drdxi_c(i) + 1.0_dp/(r_c(i)*Metric_DB(2, ib)%Dx_I(j)) &
         + 1.0_dp/(r_c(i)*sn_t(j)*Metric_DB(3, ib)%Dx_I(k))
@@ -2257,6 +2314,45 @@ contains
     sc(0) = merge(tsc(1), tsc_g(max(r_off, 1)), at_bottom)
     sc(m+1) = merge(tsc(m), tsc_g(min(r_off + m + 1, n_r)), at_top)
   end function shell_steps
+
+  ! va_boris: the cell's velocity tendency R_CV(vr_:vp_) (all of rhs's terms)
+  ! times the inverse inertia tensor: a <- a/(1 + x) + (x/(1 + x)) (a.b) b/|b|^2,
+  ! x = (v_A/c)^2 = |B|^2/(4 pi rho c^2), c the cell's cap (rhs_mhd's: the
+  ! density, signal speed and dx_min as there); along B unchanged, across B
+  ! divided by 1 + x. Before the RK update and the column solves (the solves
+  ! take this tendency as their right-hand side)
+  subroutine boris_apply(ib)
+    integer, intent(in) :: ib
+    integer :: i, j, k
+    real(dp) :: b1, b2_, b3, a1, a2, a3, b2, rp, csl, vm, dxm, cap, x, g, ab
+    logical :: capon
+    ! (scalar components, no ivdep: the slice form R_CV(i, j, k, vr_:vp_) =
+    ! f(R_CV(i, j, k, vr_:vp_)) under ivdep was vectorized wrongly by gfortran
+    ! -O3, 2026-12-01: results differed from the unvectorized build)
+    capon = va_dt_target > 0.0_dp
+    associate (dth => Metric_DB(2, ib)%Dx_I, dph => Metric_DB(3, ib)%Dx_I)
+      do k = 1, nb(3)
+        do j = 1, nb(2)
+          do i = 1, nb(1)
+            b1 = State_GVB(i, j, k, br_, ib);  b2_ = State_GVB(i, j, k, bt_, ib);  b3 = State_GVB(i, j, k, bp_, ib)
+            a1 = R_CV(i, j, k, vr_);  a2 = R_CV(i, j, k, vt_);  a3 = R_CV(i, j, k, vp_)
+            b2 = b1**2 + b2_**2 + b3**2
+            rp = rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib)
+            vm = norm2(State_GVB(i, j, k, vr_:vp_, ib))
+            dxm = min(drc_r(i), r_c(i)*dth(j), r_c(i)*sn_t(j)*dph(k))
+            csl = sqrt(5.0_dp/3.0_dp*max(p0(i) + p1_G(i, j, k), 1.0e-30_dp)/rp)/xi(i)
+            cap = merge(max(cfl*dxm/va_dt_target - (csl + vm), max(1.0e5_dp, va_floor_cs*csl*sw_r(i))), va_max, capon)
+            x = merge(b2/(four_pi*rp*cap**2), 0.0_dp, cap > 0.0_dp)
+            g = 1.0_dp/(1.0_dp + x)
+            ab = (1.0_dp - g)*(a1*b1 + a2*b2_ + a3*b3)/max(b2, 1.0e-300_dp)
+            R_CV(i, j, k, vr_) = g*a1 + ab*b1
+            R_CV(i, j, k, vt_) = g*a2 + ab*b2_
+            R_CV(i, j, k, vp_) = g*a3 + ab*b3
+          end do
+        end do
+      end do
+    end associate
+  end subroutine boris_apply
 
   ! The Alfven-speed cap (va_max > 0, after Rempel 2009/2017): the Lorentz
   ! force's factor f = 1/sqrt(1 + (v_A/va_max)^4) for |B|^2 = b2 and the
@@ -2305,6 +2401,16 @@ contains
     f = merge(1.0_dp/sqrt(1.0_dp + (b2/(four_pi*rho*c**2))**2), 1.0_dp, c > 0.0_dp)
     va = sqrt(f*b2/(four_pi*rho))
   end function va_cap
+
+  ! va_boris: the Alfven speed across B with the Boris inertia,
+  ! v_A/sqrt(1 + (v_A/c)^2), c the cell's cap (cell_cap's arithmetic, as va_cap)
+  pure real(dp) function va_bor(b2, rho, cs, vm, dxm, sw) result(va)
+    real(dp), intent(in) :: b2, rho, cs, vm, dxm, sw
+    real(dp) :: c, x
+    c = merge(max(cfl*dxm/va_dt_target - (cs + vm), max(1.0e5_dp, va_floor_cs*cs*sw)), va_max, va_dt_target > 0.0_dp)
+    x = merge(b2/(four_pi*rho*c**2), 0.0_dp, c > 0.0_dp)
+    va = sqrt(b2/(four_pi*rho)/(1.0_dp + x))
+  end function va_bor
 
   ! The cell's signal speed from the pressure p0 + p1 (Gamma1 ~ 5/3; for the
   ! cap only), reduced by xi

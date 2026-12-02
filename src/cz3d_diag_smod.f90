@@ -174,8 +174,8 @@ contains
             v = State_GVB(i, j, k, vr_:vp_, ib)
             b = State_GVB(i, j, k, br_:bp_, ib)
             jj = J_CV(i, j, k, :)
-            wl = wl + vol*lorentz_f(sum(b**2), rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib), &
-                cell_cap(i, j, k, ib, cs0(i)/xi(i))) &
+            wl = wl + vol*merge(1.0_dp, lorentz_f(sum(b**2), rho0(i) + rq(i)*State_GVB(i, j, k, rho1_, ib), &
+                cell_cap(i, j, k, ib, cs0(i)/xi(i))), va_boris) &
                 *dot_product(v, [jj(2)*b(3) - jj(3)*b(2), jj(3)*b(1) - jj(1)*b(3), jj(1)*b(2) - jj(2)*b(1)])/four_pi
             wi = wi + vol*dot_product(b, C_CV(i, j, k, :))/four_pi
           end do

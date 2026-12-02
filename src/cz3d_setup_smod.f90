@@ -1747,6 +1747,11 @@ contains
       allocate(siSa_B(nb(1), nb(2), nb(3), nBlockMax))
       siSa_B = 0.0_dp
     end if
+    if (allocated(siM_B)) deallocate(siM_B)
+    if (va_boris) then
+      allocate(siM_B(nb(1), nb(2), nb(3), nBlockMax))
+      siM_B = 1.0_dp
+    end if
     if (allocated(siV_B)) deallocate(siV_B, siX_B)
     if (si_diff_precond) allocate(siV_B(nb(1), nb(2), nb(3), nBlockMax), siX_B(nb(1), nb(2), nb(3), nBlockMax))
     if (allocated(EtaB_GB)) deallocate(EtaB_GB)
