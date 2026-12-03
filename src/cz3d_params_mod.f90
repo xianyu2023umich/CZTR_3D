@@ -763,6 +763,34 @@ module cz3d_params_mod
   ! v_theta, v_phi with the radial Alfven speed |B_r|/sqrt(4 pi rho) (Boris
   ! reduced); without it that speed stays in the radial CFL
   logical :: si_alfven = .false.
+  ! si_operator (with si_radial): the column operator. 'brake' the surrogate
+  ! above (S from the fast speed, the same for every motion); 'exact' the
+  ! code's own radial wave operator linearized about the stage-1 state
+  ! (Harned-Kerner semi-implicit, cz3d_hevi_smod): every stage's velocity
+  ! tendency X -> x with (M - theta^2 dt^2 L) x = M X, L the Jacobian of the
+  ! acceleration with respect to v through the radial terms of the mass,
+  ! pressure, induction and Lorentz terms (L = A J: J the change of rho1,
+  ! B_theta, B_phi per unit time from v, A the acceleration from those, with
+  ! J x dB), M the Boris inertia (va_boris), theta = 1/si_cfl. Each mode is
+  ! slowed by its own frequency, 1/sqrt(1 + theta^2 omega^2 dt^2): slow motion
+  ! (sound along B) is left nearly untouched. Needs use_B, si_alfven, no
+  ! si_diff_precond. si_exact_check: at the first step, compare the operator's
+  ! two halves with finite differences of rhs in one column (log lines HVCHK)
+  ! si_exact_jxdb: J x dB (the background current's force from the field's
+  ! change) in the implicit operator too; off by default: with it the
+  ! stand-in blew up at dt 0.5 (faster with a larger theta: the radial part
+  ! of that term alone is not positive), without it (J x dB explicit) it ran
+  ! stably and kept the chromosphere (2026-12-02)
+  character(len=8) :: si_operator = 'brake'
+  logical :: si_exact_check = .false., si_exact_jxdb = .false.
+  ! jxdb_cfl > 0 (use_B): dt <= jxdb_cfl/omega_J, omega_J = |curl B|/sqrt(4 pi rho)
+  ! the explicit J x dB force's rate (the background current coupling the
+  ! field-aligned flow to dB at the full Alfven speed; J x dB is explicit in
+  ! every scheme). From stage 1 of the previous steps as a peak-hold envelope
+  ! (max(new, 0.9 old): omega_J jumps 2-4x from step to step at one cell);
+  ! the stability limit is ~2.8 (RK4 on the imaginary axis), so ~1.5 leaves
+  ! margin. 0 = off (the dt report's 'J x dB' line still prints omega_J dt)
+  real(dp) :: jxdb_cfl = 0.0_dp
   ! wave_cfl_cs_only: the wave cap (wave_cfl_max) with c_s only (no Alfven speed)
   logical :: wave_cfl_cs_only = .false.
   ! wave_cfl_max > 0 (with si_radial): dt also <= wave_cfl_max dr/c in the
@@ -850,7 +878,7 @@ module cz3d_params_mod
   ! itself). Default off
   logical :: turb_quench = .false.
 
-  namelist /cz3d/ va_boris, glm_yy_mask, b_seed_cell, glm_damp_dx, plot_z_km, glm_cfl_cap, import_b_dir, import_b_cells, freeze_cell, turb_top_km, turb_c_eta, turb_c_nu, turb_c_gamma, turb_gamma_form, turb_gamma_k, mlt_gough_tayler, turb_quench, cond_limiter, cond_hot_to_cold, box_fine_from, H_B_rho_exp, va_cap_horizontal, overlap_fills, grey_atm_blocks, b_eta_radial, phot_band_file, phot_n_lambda, phot_lambda_A, phot_z_km, euv_dt, euv_at_end, euv_trac, euv_n_view, euv_npix, euv_lon_deg, euv_lat_deg, euv_fov_rsun, euv_table, b_smooth_cells, test_freeze_b, b_eta_dr, b_eta_cs, test_b_diff_only, b_diff_form, b_diffusion_h, b_diff_limiter, cond_dB0_G, cond_dB_zj_km, cond_dB_w_km, si_alfven, wave_cfl_cs_only, trac_Tc, trac_Tlow, si_radial, si_cfl, si_diff_cap, si_z_km, si_diff_precond, wave_cfl_max, atm_match_base, atm_match_on_restart, atm_match_z_km, v_damp_time_s, v_damp_ramp_s, cond_tau_fsat, box_lat_deg, box_lon_deg, box_radius_deg, box_z_km, box_every, H_B_sat_G, import_cz_on_restart, freeze_side, v_damp_below_km, v_damp_above_km, v_damp_taper_km, freeze_cz_mode, freeze_float_cells, ghost_limiter, mf_iter, mf_alpha, dpf_edge_cells, dpf_eps, dpf_operator, dpf_tol, dpf_maxit, dpf_check, v_damp_n, v_damp_steps, v_damp_ramp, pfss_lmax, pfss_iter, pfss_check, plot_at_end, va_dt_target, va_floor_cs, H_B, lambda_B_km, n_gate, cond_along_b, b_iso_G, b_seed_rss_rsun, H_c, lambda_c_km, H_ext, lambda_ext_rsun, cond_r_rsun, alpha_cl, use_atmosphere, use_conduction, use_losses, use_heating, z_atm_km, w_atm_km, H_peak, z_heat_km, &
+  namelist /cz3d/ jxdb_cfl, si_operator, si_exact_check, si_exact_jxdb, va_boris, glm_yy_mask, b_seed_cell, glm_damp_dx, plot_z_km, glm_cfl_cap, import_b_dir, import_b_cells, freeze_cell, turb_top_km, turb_c_eta, turb_c_nu, turb_c_gamma, turb_gamma_form, turb_gamma_k, mlt_gough_tayler, turb_quench, cond_limiter, cond_hot_to_cold, box_fine_from, H_B_rho_exp, va_cap_horizontal, overlap_fills, grey_atm_blocks, b_eta_radial, phot_band_file, phot_n_lambda, phot_lambda_A, phot_z_km, euv_dt, euv_at_end, euv_trac, euv_n_view, euv_npix, euv_lon_deg, euv_lat_deg, euv_fov_rsun, euv_table, b_smooth_cells, test_freeze_b, b_eta_dr, b_eta_cs, test_b_diff_only, b_diff_form, b_diffusion_h, b_diff_limiter, cond_dB0_G, cond_dB_zj_km, cond_dB_w_km, si_alfven, wave_cfl_cs_only, trac_Tc, trac_Tlow, si_radial, si_cfl, si_diff_cap, si_z_km, si_diff_precond, wave_cfl_max, atm_match_base, atm_match_on_restart, atm_match_z_km, v_damp_time_s, v_damp_ramp_s, cond_tau_fsat, box_lat_deg, box_lon_deg, box_radius_deg, box_z_km, box_every, H_B_sat_G, import_cz_on_restart, freeze_side, v_damp_below_km, v_damp_above_km, v_damp_taper_km, freeze_cz_mode, freeze_float_cells, ghost_limiter, mf_iter, mf_alpha, dpf_edge_cells, dpf_eps, dpf_operator, dpf_tol, dpf_maxit, dpf_check, v_damp_n, v_damp_steps, v_damp_ramp, pfss_lmax, pfss_iter, pfss_check, plot_at_end, va_dt_target, va_floor_cs, H_B, lambda_B_km, n_gate, cond_along_b, b_iso_G, b_seed_rss_rsun, H_c, lambda_c_km, H_ext, lambda_ext_rsun, cond_r_rsun, alpha_cl, use_atmosphere, use_conduction, use_losses, use_heating, z_atm_km, w_atm_km, H_peak, z_heat_km, &
       T_floor, rho_floor, f_cfl_cond, dt_rad_factor, atomic_dir, coronal_file, freeze_cz, diff_top_above_km, grid_file, init_file, table_file, opacity_file, out_dir, n_r_cells, n_theta, n_phi, nb_r, mr_levels, mr_extrapolate, mr_relevel, mr_relevel_dt, mr_by_shell, qconv_face, nb_theta, &
       nb_phi, cfl, t_end, dt_max, n_step_max, n_log, dt_prof, plot_dt, use_radiation, use_convection, &
       use_hyperbolic, alpha_mlt, L_bottom_Lsun, grey_tau_above, mlt_switch, mlt_R0, mlt_p, mlt_wall_hp, use_diffusion, &
@@ -926,6 +954,11 @@ contains
     if (va_boris .and. .not. (use_B .and. (va_max > 0.0_dp .or. va_dt_target > 0.0_dp))) &
         call arbor_abort('va_boris needs use_B and a cap (va_max or va_dt_target)')
     if (va_boris .and. si_radial .and. .not. si_alfven) call arbor_abort('va_boris with si_radial needs si_alfven')
+    if (si_operator /= 'brake' .and. si_operator /= 'exact') call arbor_abort('si_operator must be brake or exact')
+    if (si_operator == 'exact' .and. .not. (si_radial .and. use_B .and. si_alfven)) &
+        call arbor_abort("si_operator = 'exact' needs si_radial, use_B and si_alfven")
+    if (si_operator == 'exact' .and. si_diff_precond) &
+        call arbor_abort("si_operator = 'exact' needs si_diff_precond = .false. (the radial diffusion is capped explicit)")
     if (si_radial .and. freeze_side /= 'none' .and. freeze_cell <= 0) call arbor_abort('si_radial needs freeze_side = none (or freeze_cell)')
     if (si_radial .and. si_z_km(2) <= si_z_km(1)) call arbor_abort('si_z_km(2) must exceed si_z_km(1)')
     if (atm_match_z_km(2) <= atm_match_z_km(1)) call arbor_abort('atm_match_z_km(2) must exceed atm_match_z_km(1)')

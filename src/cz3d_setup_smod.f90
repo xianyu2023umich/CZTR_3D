@@ -1752,6 +1752,16 @@ contains
       allocate(siM_B(nb(1), nb(2), nb(3), nBlockMax))
       siM_B = 1.0_dp
     end if
+    si_exact = si_operator == 'exact'
+    if (allocated(jx_rate_B)) deallocate(jx_rate_B)
+    allocate(jx_rate_B(nBlockMax))
+    jx_rate_B = 0.0_dp
+    if (allocated(hv_B)) deallocate(hv_B)
+    if (allocated(csA_G)) deallocate(csA_G)
+    if (si_exact) then
+      allocate(hv_B(nb(1), nb(2), nb(3), 9, nBlockMax), csA_G(1-ng:nb(1)+ng, 1-ng:nb(2)+ng, 1-ng:nb(3)+ng))
+      hv_B = 0.0_dp;  csA_G = 0.0_dp
+    end if
     if (allocated(siV_B)) deallocate(siV_B, siX_B)
     if (si_diff_precond) allocate(siV_B(nb(1), nb(2), nb(3), nBlockMax), siX_B(nb(1), nb(2), nb(3), nBlockMax))
     if (allocated(EtaB_GB)) deallocate(EtaB_GB)

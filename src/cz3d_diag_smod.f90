@@ -449,6 +449,20 @@ contains
       end if
       call arbor_print(msg)
     end do
+    ! J x dB (explicit): omega_J dt at the cell where it peaks (RK4-like
+    ! stability on the imaginary axis to omega dt ~ 2.8)
+    g = arbor_min(dtl(4, 1))
+    if (g < huge(1.0_dp)) then
+      r = merge(my_rank, n_ranks, dtl(4, 1) == g)
+      rmin = arbor_min(r)
+      v = 0.0_dp
+      if (my_rank == rmin) v = dtl(4, :)
+      v = arbor_sum(v)
+      write(msg, '(4X,A,F8.4,A,I4,A,F10.1,A,F7.1,A,ES9.2,A,F9.1,A,ES9.2,A)') 'J x dB   ', dt_now/g, &
+          ' omega dt  cell ', nint(v(2)), ' (z ', v(3), ' km, dr ', v(8), ' km): rotation/cell ', v(4), &
+          ' rad, v_A,full ', v(5)/1.0e5_dp, ' km/s, omega_J ', v(6), ' 1/s'
+      call arbor_print(msg)
+    end if
   end subroutine dt_report
 
   ! The stage timers at the end of the run (stdout): per stage the mean, min

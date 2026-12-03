@@ -116,6 +116,14 @@ module cz3d_app_mod
   real(dp), allocatable :: siSa_B(:,:,:,:)   ! si_alfven: S of v_theta, v_phi (the radial Alfven speed)
   real(dp), allocatable :: siM_B(:,:,:,:)    ! va_boris: the cells' Boris inertia factor 1 + (v_A/c)^2 (the solves' density weight)
   integer :: si_i0 = 0, si_i1 = 0, si_kb0 = 0, si_kb1 = -1, si_ncol = 0
+  ! si_operator = 'exact' (cz3d_hevi_smod): per cell of the range's blocks the
+  ! stage-1 coefficients of the linearized radial operator, hv_B(i, j, k, c, ib):
+  ! 1 rho (the inertia rho0 + rho1), 2 c^2 rq (dp1/drho1 at fixed s, c the
+  ! unreduced sound speed), 3:5 B, 6:8 J = curl B, 9 the Boris x (0 without);
+  ! csA_G the derived's acoustic c_s/xi (before the field's speed is added);
+  ! hv_grab: rhs_mhd stores J (stage 1)
+  logical :: si_exact = .false., hv_grab = .false.
+  real(dp), allocatable :: hv_B(:,:,:,:,:), csA_G(:,:,:)
   logical :: si_cols = .false.                   ! the columns distributed (cz_columns_to_ranks)
   integer, allocatable :: si_cb(:,:)
 
@@ -170,8 +178,14 @@ module cz3d_app_mod
   ! this step's smallest dt on this rank and its cell: (c, 1) dt, 2 global
   ! cell, 3 z [km], 4 |v_r|, 5 the radial wave speed in the CFL, 6 the
   ! horizontal fast speed, 7 the dominant CFL term (1 radial, 2 theta, 3 phi),
-  ! 8 dr [km]; reset after each step (cz_after_step)
-  real(dp) :: dtl(3, 8) = huge(1.0_dp)
+  ! 8 dr [km]; reset after each step (cz_after_step). Row 4 (use_B, a
+  ! diagnostic, not a limit): the explicit J x dB rate omega_J = |curl B|/
+  ! sqrt(4 pi rho) (= v_A,full |curl B|/|B|), 1 the smallest 1/(omega_J tsc),
+  ! 2 cell, 3 z, 4 the field's rotation per cell |curl B| dr/|B|, 5 v_A,full,
+  ! 6 omega_J [1/s], 8 dr [km]
+  real(dp) :: dtl(4, 8) = huge(1.0_dp)
+  logical :: jx_diag = .false.           ! rhs_mhd fills dtl(4, :) (stage 1)
+  real(dp), allocatable :: jx_rate_B(:)  ! per block: max omega_J tsc, peak-held (x0.9 per step; jxdb_cfl)
   real(dp) :: dt_run = 0.0_dp            ! model time advanced in this run (floors_report)
   ! box_fine_from: the last completed step (main sets it at the start, cz_after_step after each step),
   ! and the step's snapshots of s1 and v_r between the operators (ops_snap)
@@ -256,7 +270,7 @@ module cz3d_app_mod
   ! the parent's routines the submodules call: public, so the compiler keeps
   ! their symbols (a private procedure inlined at all its calls in the parent
   ! is dropped, and the submodules' references fail to link)
-  public :: siM_B
+  public :: siM_B, rhs, si_coeff, derived, boris_apply
   public :: tic, toc, cz_bind, cz_unbind, si_in, ddr_block, curl_block, div_block, lorentz_f, cell_cap, yy_core, angular_momentum
 
   interface
@@ -354,6 +368,12 @@ module cz3d_app_mod
       integer, intent(in) :: n_step
     end subroutine timers_report
     ! --- cz3d_synth_smod
+    module subroutine hevi_column_solve(refactor)
+      logical, intent(in) :: refactor
+    end subroutine hevi_column_solve
+    module subroutine hevi_check(ib)
+      integer, intent(in) :: ib
+    end subroutine hevi_check
     module subroutine euv_write(iStep, t)
       integer, intent(in) :: iStep
       real(dp), intent(in) :: t
@@ -698,6 +718,7 @@ contains
         do i = i0, i1
           cs_G(i, j, k) = sqrt(q(i, ig)*e2(i)/rp(i))/xi(i)                         ! reduced (RSST)
         end do
+        if (si_exact) csA_G(i0:i1, j, k) = cs_G(i0:i1, j, k)                        ! (the acoustic part)
         ! with B: the fast speed's bound c_red + v_A (v_A capped, see va_eff; va_cap the same arithmetic)
         if (use_B .and. va_boris) then
           ! va_boris: the fast speed sqrt(c_s^2 + v_A,B^2) (v_A,B: va_bor)
@@ -798,6 +819,20 @@ contains
         end do
       end do
     end do
+    ! si_operator = 'exact': the operator's cell coefficients (J from rhs_mhd)
+    if (si_exact) then
+      do k = 1, nb(3)
+        do j = 1, nb(2)
+          do i = 1, nb(1)
+            hv_B(i, j, k, 2, ib) = (csA_G(i, j, k)*xi(i))**2*rq(i)            ! (Gamma1 p/rho rq: dp1/drho1 at fixed s)
+            hv_B(i, j, k, 1, ib) = rho_G(i, j, k)
+            hv_B(i, j, k, 3:5, ib) = State_GVB(i, j, k, br_:bp_, ib)
+            hv_B(i, j, k, 9, ib) = 0.0_dp
+            if (va_boris) hv_B(i, j, k, 9, ib) = siM_B(i, j, k, ib) - 1.0_dp
+          end do
+        end do
+      end do
+    end if
   end subroutine si_coeff
 
   ! X <- x with (rho - (1/r^2) d/dr r^2 rho S d/dr) x = rho X along every
@@ -1339,6 +1374,9 @@ contains
         dt = min(dt, da)
       end block
     end if
+    if (jxdb_cfl > 0.0_dp .and. use_B) then
+      if (jx_rate_B(iBlock) > 0.0_dp) dt = min(dt, jxdb_cfl/jx_rate_B(iBlock))
+    end if
     call cz_unbind()
     call toc(T_DT)
   end function cz_stable_dt
@@ -1472,7 +1510,12 @@ contains
           if (si_radial .and. stage == 1) call si_coeff(ib, dt, C_ALL)
           call toc(T_R_SIC)
         end if
+        if (si_exact_check .and. stage == 1 .and. n_adv == 1) call hevi_check(ib)
+        hv_grab = si_exact .and. stage == 1
+        jx_diag = stage == 1
         call rhs(ib)
+        hv_grab = .false.
+        jx_diag = .false.
         if (va_boris) call boris_apply(ib)
         call tic(T_R_UPD)
         if (allocated(fzb_B)) R_CV(:, :, :, br_:psi_) = 0.0_dp     ! (test_freeze_b)
@@ -1527,7 +1570,9 @@ contains
       call tic(T_SI)
       if (si_radial) then
         call tic(T_S_SOL)
-        if (va_boris) then                               ! (one S and weight for all three)
+        if (si_exact) then                               ! (the exact radial operator, cz3d_hevi_smod)
+          call hevi_column_solve(stage == 1)       ! (the factors from stage 1, reused)
+        else if (va_boris) then                          ! (one S and weight for all three)
           call si_column_solve(siR_B(:, :, :, vr_, :), siS_B, siR_B(:, :, :, vt_, :), MM=siM_B)
           call si_column_solve(siR_B(:, :, :, vp_, :), siS_B, MM=siM_B)
         else
@@ -2056,6 +2101,34 @@ contains
     call tic(T_R_MCURL)
     ! J = curl B (B straight from the state: a contiguous section, no copy)
     call curl_block(State_GVB(:, :, :, br_:bp_, ib), ib, J_CV)
+    if (hv_grab) then
+      if (si_in(ib)) hv_B(:, :, :, 6:8, ib) = J_CV(:, :, :, 1:3)          ! (si_operator = 'exact', stage 1)
+    end if
+    ! the dt report's J x dB line: omega_J = |curl B|/sqrt(4 pi rho), its
+    ! largest omega_J tsc on this rank (J x dB is explicit in every scheme)
+    if (jx_diag) then
+      block
+        real(dp) :: om, bb, rmax
+        rmax = 0.0_dp
+        do k = 1, nb(3)
+          do j = 1, nb(2)
+            do i = 1, nb(1)
+              om = norm2(J_CV(i, j, k, 1:3))/sqrt(four_pi*rho_G(i, j, k))
+              rmax = max(rmax, om*tsc(i))
+              if (om*tsc(i) > 0.0_dp .and. 1.0_dp/(om*tsc(i)) < dtl(4, 1)) then
+                bb = max(norm2(State_GVB(i, j, k, br_:bp_, ib)), 1.0e-30_dp)
+                dtl(4, :) = [1.0_dp/(om*tsc(i)), real(r_off + i, dp), z_c(i)/1.0e5_dp, &
+                    norm2(J_CV(i, j, k, 1:3))*drdxi_c(i)/bb, bb/sqrt(four_pi*rho_G(i, j, k)), om, 4.0_dp, &
+                    drdxi_c(i)/1.0e5_dp]
+              end if
+            end do
+          end do
+        end do
+        ! the cap's rate: a peak-hold envelope (omega_J jumps 2-4x between steps
+        ! at the same cell: the lagged value alone lets those steps through)
+        jx_rate_B(ib) = max(rmax, 0.9_dp*jx_rate_B(ib))
+      end block
+    end if
     ! E = v x B where the curl's derivatives read it: the interior and the ng
     ! ghost layers across each face (no edge or corner ghosts: no derivative
     ! reads them; zeroed at the first use, other routines' scratch values
