@@ -5,8 +5,6 @@
 ! 4.6 GB). Own out_dir, so seed2b's log.txt is not appended to.
 !   sbatch -p spr -N 6 --ntasks-per-node 96 -t 00:30:00 tools/job.stampede3 runs/casc047_seed2b_plot.nml
 &cz3d
-  import_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l4hdatm'
-  import_b_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_l3', import_b_cells = 168
   grid_file = 'data/grid_atm20.dat', init_file = 'data/init_wind20_dip_m600.dat', n_r_cells = 560
   table_file = 'data/eos_table_wind.bin'
   out_dir = '/scratch/09595/xianyu2023/CZTR_3D_out/casc047_seed2b_plot'
