@@ -1036,8 +1036,13 @@ contains
     ! [km] (out_dir/divb.txt): 0 clean, ~1 all divergence; grid-independent
     real(dp), parameter :: zband(0:6) = [-1.0e30_dp, -1000.0_dp, 0.0_dp, 2000.0_dp, 5000.0_dp, 20000.0_dp, 1.0e30_dp]
     real(dp) :: bd(6), bs(6)
+    ! out_dir/divb_field.txt, per band: (a) rms(dx_min div B)/rms|B| (volume
+    ! sums: the field's own measure, weak-field cells count little), (b) the
+    ! fraction of cells with |B| > 10 G where dx_min |div B|/|B| > 0.1, (c)
+    ! sum|B div B|/sum|J x B| (the spurious force against the Lorentz force)
+    real(dp) :: fa(6), fb(6), fn(6), fm(6), ff(6), fj(6), bb, jxb(3)
     real(dp), allocatable :: ds_C(:, :, :)
-    integer, save :: u_divb = 0
+    integer, save :: u_divb = 0, u_divf = 0
     mach = 0.0_dp;  mach_r = 0.0_dp;  vrmax = 0.0_dp;  vhmax = 0.0_dp;  dmin = huge(1.0_dp);  bmax = 0.0_dp
     vamax = 0.0_dp;  n_cap = 0.0_dp;  n_all = 0.0_dp
     do jb = 1, nBlock
@@ -1087,11 +1092,13 @@ contains
       ! rms(div B dx_min) / rms|B| over all cells (ghosts filled first)
       call arbor_fill_ghosts(State_GVB, n_ghost=2, faces_only=.true.)
       sd = 0.0_dp;  sb = 0.0_dp;  bd = 0.0_dp;  bs = 0.0_dp
+      fa = 0.0_dp;  fb = 0.0_dp;  fn = 0.0_dp;  fm = 0.0_dp;  ff = 0.0_dp;  fj = 0.0_dp
       allocate(ds_C(nb(1), nb(2), nb(3)))
       do jb = 1, nBlock
         ib = iBlockList_I(jb)
         call cz_bind(ib)
         call div_block(State_GVB(:, :, :, br_:bp_, ib), ib, divB_C, ds_C)
+        call curl_block(State_GVB(:, :, :, br_:bp_, ib), ib, J_CV)
         do k = 1, nb(3)
           do j = 1, nb(2)
             do i = 1, nb(1)
@@ -1102,6 +1109,18 @@ contains
                 if (z_c(i) >= zband(m-1)*1.0e5_dp .and. z_c(i) < zband(m)*1.0e5_dp) then
                   bd(m) = bd(m) + vol_c(i)*divB_C(i, j, k)**2
                   bs(m) = bs(m) + vol_c(i)*ds_C(i, j, k)**2
+                  bb = norm2(State_GVB(i, j, k, br_:bp_, ib))
+                  fa(m) = fa(m) + vol_c(i)*(dxm*divB_C(i, j, k))**2
+                  fb(m) = fb(m) + vol_c(i)*bb**2
+                  if (bb > 10.0_dp) then
+                    fn(m) = fn(m) + 1.0_dp
+                    if (dxm*abs(divB_C(i, j, k)) > 0.1_dp*bb) fm(m) = fm(m) + 1.0_dp
+                  end if
+                  jxb = [J_CV(i, j, k, 2)*State_GVB(i, j, k, bp_, ib) - J_CV(i, j, k, 3)*State_GVB(i, j, k, bt_, ib), &
+                      J_CV(i, j, k, 3)*State_GVB(i, j, k, br_, ib) - J_CV(i, j, k, 1)*State_GVB(i, j, k, bp_, ib), &
+                      J_CV(i, j, k, 1)*State_GVB(i, j, k, bt_, ib) - J_CV(i, j, k, 2)*State_GVB(i, j, k, br_, ib)]
+                  ff(m) = ff(m) + vol_c(i)*bb*abs(divB_C(i, j, k))
+                  fj(m) = fj(m) + vol_c(i)*norm2(jxb)
                 end if
               end do
             end do
@@ -1113,6 +1132,8 @@ contains
       divb_rel = sqrt(sd/max(sb, tiny(1.0_dp)))
       do m = 1, 6
         bd(m) = arbor_sum(bd(m));  bs(m) = arbor_sum(bs(m))
+        fa(m) = arbor_sum(fa(m));  fb(m) = arbor_sum(fb(m));  fn(m) = arbor_sum(fn(m));  fm(m) = arbor_sum(fm(m))
+        ff(m) = arbor_sum(ff(m));  fj(m) = arbor_sum(fj(m))
       end do
       if (is_root) then
         if (u_divb == 0) then
@@ -1122,6 +1143,15 @@ contains
         end if
         write(u_divb, '(I9,ES14.6,6ES11.3)') iStep, t, (sqrt(bd(m)/max(bs(m), tiny(1.0_dp))), m = 1, 6)
         flush(u_divb)
+        if (u_divf == 0) then
+          open(newunit=u_divf, file=trim(out_dir)//'/divb_field.txt', status='unknown', position='append', action='write')
+          write(u_divf, '(A)') '# step  t[s]  per z band [km] (<-1000, -1000..0, 0..2000, 2000..5000, 5000..20000, >20000):' // &
+              ' 6 x rms(dx_min div B)/rms|B|, 6 x fraction of cells with |B| > 10 G and dx_min |div B|/|B| > 0.1,' // &
+              ' 6 x sum|B div B|/sum|J x B| (volume-weighted; dx_min = dr in the atmosphere)'
+        end if
+        write(u_divf, '(I9,ES14.6,18ES11.3)') iStep, t, (sqrt(fa(m)/max(fb(m), tiny(1.0_dp))), m = 1, 6), &
+            (fm(m)/max(fn(m), 1.0_dp), m = 1, 6), (ff(m)/max(fj(m), tiny(1.0_dp)), m = 1, 6)
+        flush(u_divf)
       end if
       call mhd_exchange(wl, wi)
     end if
