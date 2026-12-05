@@ -49,7 +49,7 @@ contains
     real(dp), allocatable :: em(:), lt(:,:,:), ln(:,:,:)
     real(dp) :: d(3, euv_max_view), ex(3, euv_max_view), ey(3, euv_max_view), lo, la, pix, rocc, fov, &
         out(n_field), rho, lgT, f, w, dvs, rc, dth, dph, ra, rb, rs, ths, phs, p(3), q(3), u, v, &
-        sdot, rho2, th2, ph2, ext, t0, mx, rss, fx, fy, wr, wt, wp, ltp, lnp, dlt, lt_lo, lt_hi, hp, wx(2), wy(2)
+        sdot, rho2, th2, ph2, ext, t0, mx, rss, rss_mean, hwm, avail, mem(3), fx, fy, wr, wt, wp, ltp, lnp, dlt, lt_lo, lt_hi, hp, wx(2), wy(2)
     real(dp) :: rsub(32), thsub(12), phsub(12)
     integer :: nch, nT, jb, ib, i, j, k, m, iv, ir, it, ip, nsr, nst, nsp, ix, iy, jx, jy, u_, n_img, &
         i0, j0, k0
@@ -192,7 +192,9 @@ contains
         call MPI_Reduce(img(:, :, :, iv), img(:, :, :, iv), n_img, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
       end if
     end do
-    rss = arbor_max(rss_mb())
+    call mem_mb(mem)
+    rss = arbor_max(mem(1));  rss_mean = arbor_sum(mem(1))/n_ranks
+    hwm = arbor_max(mem(2));  avail = arbor_min(mem(3))
     if (.not. is_root) return
     write(name, '(A,A,I8.8,A)') trim(out_dir), '/euv_', iStep, '.bin'
     open(newunit=u_, file=trim(name), access='stream', form='unformatted', status='replace', action='write')
@@ -200,22 +202,42 @@ contains
         euv_lon_deg(1:euv_n_view), euv_lat_deg(1:euv_n_view), int(euv_ch, int32), img
     close(u_)
     mx = maxval(img(:, :, 1, 1))
-    write(msg, '(A,I0,A,ES11.4,A,I0,A,ES10.3,A,F7.2,A,F8.1,A)') '  euv: step ', iStep, ', t ', t, ' s: ', euv_n_view, &
-        ' view(s); max (first channel, first view) ', mx, ' DN/s/pix; ', arbor_wtime() - t0, ' s; max RSS over ranks ', &
-        rss, ' MB'
+    write(msg, '(A,I0,A,ES11.4,A,I0,A,ES10.3,A,F7.2,A)') '  euv: step ', iStep, ', t ', t, ' s: ', euv_n_view, &
+        ' view(s); max (first channel, first view) ', mx, ' DN/s/pix; ', arbor_wtime() - t0, ' s'
+    call arbor_print(msg)
+    write(msg, '(A,F8.1,A,F8.1,A,F8.1,A,F9.1,A)') '  mem: RSS mean ', rss_mean, ' MB, max ', rss, ' MB, peak (VmHWM) max ', &
+        hwm, ' MB; node MemAvailable min ', avail, ' MB'
     call arbor_print(msg)
   contains
-    ! this process's resident memory [MB] from /proc/self/statm (Linux; -1 elsewhere)
-    real(dp) function rss_mb()
-      integer :: us, ios
-      integer(8) :: npg, nres
-      rss_mb = -1.0_dp
-      open(newunit=us, file='/proc/self/statm', action='read', status='old', iostat=ios)
+    ! this process's resident and peak resident memory (VmRSS, VmHWM) and the
+    ! node's MemAvailable [MB] from /proc (Linux; -1 elsewhere)
+    subroutine mem_mb(m_)
+      real(dp), intent(out) :: m_(3)
+      m_(1) = proc_kb('/proc/self/status', 'VmRSS:')
+      m_(2) = proc_kb('/proc/self/status', 'VmHWM:')
+      m_(3) = proc_kb('/proc/meminfo', 'MemAvailable:')
+    end subroutine mem_mb
+    ! the number after key on its line of a /proc file, kB -> MB (-1 if absent)
+    real(dp) function proc_kb(file, key)
+      character(len=*), intent(in) :: file, key
+      character(len=256) :: line
+      integer :: us, ios, n
+      integer(8) :: kb
+      proc_kb = -1.0_dp
+      open(newunit=us, file=file, action='read', status='old', iostat=ios)
       if (ios /= 0) return
-      read(us, *, iostat=ios) npg, nres
+      n = len(key)
+      do
+        read(us, '(A)', iostat=ios) line
+        if (ios /= 0) exit
+        if (line(1:n) == key) then
+          read(line(n+1:), *, iostat=ios) kb
+          if (ios == 0) proc_kb = real(kb, dp)/1024.0_dp
+          exit
+        end if
+      end do
       close(us)
-      if (ios == 0) rss_mb = real(nres, dp)*4096.0_dp/1048576.0_dp
-    end function rss_mb
+    end function proc_kb
     logical function yy_core(t_, p_)
       real(dp), intent(in) :: t_, p_
       yy_core = t_ >= 0.25_dp*pi .and. t_ <= 0.75_dp*pi .and. abs(p_) <= 0.75_dp*pi
