@@ -34,15 +34,22 @@ contains
     use const_mod, only: Rsun
     use radiative_loss_mod, only: N_H_per_gram_global
     use eos_table, only: F_LNNE
-    use mpi_f08, only: MPI_SUM, MPI_Reduce
+    use mpi_f08, only: MPI_SUM, MPI_Reduce, MPI_REAL
     use iso_fortran_env, only: int32, real32
     integer, intent(in) :: iStep
     real(dp), intent(in) :: t
     real(dp), parameter :: dlt_sub = 0.02_dp
-    real(dp), allocatable :: img(:,:,:,:), em(:), lt(:,:,:), ln(:,:,:)
+    ! the images in single precision (as written) and reduced one view at a
+    ! time: every rank holds the whole image set (512^2 x 8 x 6 in double
+    ! precision = 100 MB, too much at 96 ranks per node with 1152 ranks).
+    ! Kept between calls (saved): allocated once at one address, so the MPI
+    ! library's buffer registration does not grow call by call (casc047_hb_long
+    ! died of memory at its 5th image call with fresh 100 MB buffers each time)
+    real(real32), allocatable, save :: img(:,:,:,:)
+    real(dp), allocatable :: em(:), lt(:,:,:), ln(:,:,:)
     real(dp) :: d(3, euv_max_view), ex(3, euv_max_view), ey(3, euv_max_view), lo, la, pix, rocc, fov, &
         out(n_field), rho, lgT, f, w, dvs, rc, dth, dph, ra, rb, rs, ths, phs, p(3), q(3), u, v, &
-        sdot, rho2, th2, ph2, ext, t0, mx, fx, fy, wr, wt, wp, ltp, lnp, dlt, lt_lo, lt_hi, hp, wx(2), wy(2)
+        sdot, rho2, th2, ph2, ext, t0, mx, rss, fx, fy, wr, wt, wp, ltp, lnp, dlt, lt_lo, lt_hi, hp, wx(2), wy(2)
     real(dp) :: rsub(32), thsub(12), phsub(12)
     integer :: nch, nT, jb, ib, i, j, k, m, iv, ir, it, ip, nsr, nst, nsp, ix, iy, jx, jy, u_, n_img, &
         i0, j0, k0
@@ -53,9 +60,10 @@ contains
     nch = size(euv_ch)
     nT = size(euv_lgT)
     lt_lo = euv_lgT(1);  lt_hi = euv_lgT(nT)
-    allocate(img(euv_npix, euv_npix, nch, euv_n_view), em(nch))
+    if (.not. allocated(img)) allocate(img(euv_npix, euv_npix, nch, euv_n_view))
+    allocate(em(nch))
     allocate(lt(0:nb(1)+1, 0:nb(2)+1, 0:nb(3)+1), ln(0:nb(1)+1, 0:nb(2)+1, 0:nb(3)+1))
-    img = 0.0_dp
+    img = 0.0_real32
     do iv = 1, euv_n_view
       lo = euv_lon_deg(iv)*pi/180.0_dp;  la = euv_lat_deg(iv)*pi/180.0_dp
       d(:, iv) = [cos(la)*cos(lo), cos(la)*sin(lo), sin(la)]                ! towards the observer
@@ -161,7 +169,9 @@ contains
                       if (wy(jy) <= 0.0_dp .or. iy + jy < 1 .or. iy + jy > euv_npix) cycle
                       do jx = 1, 2
                         if (wx(jx) <= 0.0_dp .or. ix + jx < 1 .or. ix + jx > euv_npix) cycle
-                        img(ix+jx, iy+jy, :, iv) = img(ix+jx, iy+jy, :, iv) + wx(jx)*wy(jy)*em
+                        do m = 1, nch
+                          img(ix+jx, iy+jy, m, iv) = img(ix+jx, iy+jy, m, iv) + real(wx(jx)*wy(jy)*em(m), real32)
+                        end do
                       end do
                     end do
                   end do
@@ -174,23 +184,38 @@ contains
       end associate
     end do
     call cz_unbind()
-    n_img = size(img)
-    if (is_root) then
-      call MPI_Reduce(MPI_IN_PLACE, img, n_img, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-    else
-      call MPI_Reduce(img, img, n_img, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-    end if
+    n_img = size(img(:, :, :, 1))
+    do iv = 1, euv_n_view
+      if (is_root) then
+        call MPI_Reduce(MPI_IN_PLACE, img(:, :, :, iv), n_img, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+      else
+        call MPI_Reduce(img(:, :, :, iv), img(:, :, :, iv), n_img, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+      end if
+    end do
+    rss = arbor_max(rss_mb())
     if (.not. is_root) return
     write(name, '(A,A,I8.8,A)') trim(out_dir), '/euv_', iStep, '.bin'
     open(newunit=u_, file=trim(name), access='stream', form='unformatted', status='replace', action='write')
     write(u_) int(euv_n_view, int32), int(nch, int32), int(euv_npix, int32), t, euv_fov_rsun, &
-        euv_lon_deg(1:euv_n_view), euv_lat_deg(1:euv_n_view), int(euv_ch, int32), real(img, real32)
+        euv_lon_deg(1:euv_n_view), euv_lat_deg(1:euv_n_view), int(euv_ch, int32), img
     close(u_)
     mx = maxval(img(:, :, 1, 1))
-    write(msg, '(A,I0,A,ES11.4,A,I0,A,ES10.3,A,F7.2,A)') '  euv: step ', iStep, ', t ', t, ' s: ', euv_n_view, &
-        ' view(s); max (first channel, first view) ', mx, ' DN/s/pix; ', arbor_wtime() - t0, ' s'
+    write(msg, '(A,I0,A,ES11.4,A,I0,A,ES10.3,A,F7.2,A,F8.1,A)') '  euv: step ', iStep, ', t ', t, ' s: ', euv_n_view, &
+        ' view(s); max (first channel, first view) ', mx, ' DN/s/pix; ', arbor_wtime() - t0, ' s; max RSS over ranks ', &
+        rss, ' MB'
     call arbor_print(msg)
   contains
+    ! this process's resident memory [MB] from /proc/self/statm (Linux; -1 elsewhere)
+    real(dp) function rss_mb()
+      integer :: us, ios
+      integer(8) :: npg, nres
+      rss_mb = -1.0_dp
+      open(newunit=us, file='/proc/self/statm', action='read', status='old', iostat=ios)
+      if (ios /= 0) return
+      read(us, *, iostat=ios) npg, nres
+      close(us)
+      if (ios == 0) rss_mb = real(nres, dp)*4096.0_dp/1048576.0_dp
+    end function rss_mb
     logical function yy_core(t_, p_)
       real(dp), intent(in) :: t_, p_
       yy_core = t_ >= 0.25_dp*pi .and. t_ <= 0.75_dp*pi .and. abs(p_) <= 0.75_dp*pi
@@ -238,12 +263,13 @@ contains
     use const_mod, only: Rsun
     use radiative_loss_mod, only: N_H_per_gram_global
     use eos_table, only: F_LNNE
-    use mpi_f08, only: MPI_SUM, MPI_Reduce
+    use mpi_f08, only: MPI_SUM, MPI_Reduce, MPI_REAL
     use iso_fortran_env, only: int32, real32
     integer, intent(in) :: iStep
     real(dp), intent(in) :: t
     real(dp), parameter :: tau_max = 40.0_dp, mu_min = 0.01_dp
-    real(dp), allocatable :: img(:,:,:,:), area(:,:,:), a(:,:,:,:), ak(:,:,:,:), rg(:), zg(:), kap(:,:), src(:,:), tb(:), &
+    real(real32), allocatable, save :: img(:,:,:,:), area(:,:,:)     ! (saved: see euv_coronal)
+    real(dp), allocatable :: a(:,:,:,:), ak(:,:,:,:), rg(:), zg(:), kap(:,:), src(:,:), tb(:), &
         Iout(:), cv(:), z1(:), zs(:,:)
     real(dp) :: d(3, euv_max_view), ex(3, euv_max_view), ey(3, euv_max_view), lo, la, pix, fov, out(n_field), &
         rho, ths, phs, wt, wp, w, q(3), p(3), mu, tau, dtau, e1, ww, r1, u, v, fx, fy, hp, &
@@ -304,12 +330,12 @@ contains
     end do
     fov = euv_fov_rsun*Rsun
     pix = 2.0_dp*fov/euv_npix
-    allocate(img(euv_npix, euv_npix, nc, euv_n_view), area(euv_npix, euv_npix, euv_n_view), &
-        a(3, g_lo:g_hi, 0:nb(2)+1, 0:nb(3)+1), ak(nl, g_lo:g_hi, 0:nb(2)+1, 0:nb(3)+1), rg(g_lo:g_hi), zg(g_lo:g_hi), kap(nl, g_lo:g_hi), src(nl, g_lo:g_hi), &
+    if (.not. allocated(img)) allocate(img(euv_npix, euv_npix, nc, euv_n_view), area(euv_npix, euv_npix, euv_n_view))
+    allocate(a(3, g_lo:g_hi, 0:nb(2)+1, 0:nb(3)+1), ak(nl, g_lo:g_hi, 0:nb(2)+1, 0:nb(3)+1), rg(g_lo:g_hi), zg(g_lo:g_hi), kap(nl, g_lo:g_hi), src(nl, g_lo:g_hi), &
         tb(g_lo:g_hi), Iout(nl), cv(nc), z1(nl), zs(nl, 3))
     zs = 0.0_dp
-    img = 0.0_dp
-    area = 0.0_dp
+    img = 0.0_real32
+    area = 0.0_real32
     ic_max = 0.0_dp
     call arbor_fill_ghosts(State_GVB, n_ghost=1, faces_only=.false.)
     do c = 1, ncol
@@ -418,8 +444,10 @@ contains
                   do jx = 1, 2
                     if (wx(jx) <= 0.0_dp .or. ix + jx < 1 .or. ix + jx > euv_npix) cycle
                     ww = wx(jx)*wy(jy)*w*mu*r1*r1*dA/pix**2
-                    img(ix+jx, iy+jy, :, iv) = img(ix+jx, iy+jy, :, iv) + ww*cv
-                    area(ix+jx, iy+jy, iv) = area(ix+jx, iy+jy, iv) + ww
+                    do l = 1, nc
+                      img(ix+jx, iy+jy, l, iv) = img(ix+jx, iy+jy, l, iv) + real(ww*cv(l), real32)
+                    end do
+                    area(ix+jx, iy+jy, iv) = area(ix+jx, iy+jy, iv) + real(ww, real32)
                   end do
                 end do
               end do
@@ -430,19 +458,21 @@ contains
       end associate
     end do
     call cz_unbind()
-    n_img = size(img)
-    if (is_root) then
-      call MPI_Reduce(MPI_IN_PLACE, img, n_img, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-      call MPI_Reduce(MPI_IN_PLACE, area, size(area), MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-    else
-      call MPI_Reduce(img, img, n_img, MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-      call MPI_Reduce(area, area, size(area), MPI_DOUBLE_PRECISION, MPI_SUM, 0, MPI_COMM_WORLD)
-    end if
+    n_img = size(img(:, :, :, 1))
+    do iv = 1, euv_n_view
+      if (is_root) then
+        call MPI_Reduce(MPI_IN_PLACE, img(:, :, :, iv), n_img, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+        call MPI_Reduce(MPI_IN_PLACE, area(:, :, iv), euv_npix**2, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+      else
+        call MPI_Reduce(img(:, :, :, iv), img(:, :, :, iv), n_img, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+        call MPI_Reduce(area(:, :, iv), area(:, :, iv), euv_npix**2, MPI_REAL, MPI_SUM, 0, MPI_COMM_WORLD)
+      end if
+    end do
     ! the mean intensity of what each pixel covers, times the covered fraction
     ! (at most 1): the sub-columns' boxes do not tile the pixels exactly (a few %)
     do iv = 1, euv_n_view
       do l = 1, nc
-        where (area(:, :, iv) > 0.0_dp) img(:, :, l, iv) = img(:, :, l, iv)/area(:, :, iv)*min(1.0_dp, area(:, :, iv))
+        where (area(:, :, iv) > 0.0_real32) img(:, :, l, iv) = img(:, :, l, iv)/area(:, :, iv)*min(1.0_real32, area(:, :, iv))
       end do
     end do
     ic_max = arbor_max(ic_max)
@@ -455,7 +485,7 @@ contains
     end if
     open(newunit=u_, file=trim(name), access='stream', form='unformatted', status='replace', action='write')
     write(u_) int(euv_n_view, int32), int(nc, int32), int(euv_npix, int32), t, euv_fov_rsun, &
-        euv_lon_deg(1:euv_n_view), euv_lat_deg(1:euv_n_view), int(ph_id, int32), real(img, real32)
+        euv_lon_deg(1:euv_n_view), euv_lat_deg(1:euv_n_view), int(ph_id, int32), img
     close(u_)
     mx = maxval(img(:, :, 1, 1))
     write(msg, '(A,I0,A,ES11.4,A,I0,A,ES10.3,A,ES10.3,A,A,A,F7.2,A)') '  phot: step ', iStep, ', t ', t, ' s: ', &
